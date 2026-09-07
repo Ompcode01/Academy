@@ -78,7 +78,7 @@ export async function deleteSession(id: number | string): Promise<any> {
 
 export async function saveSessionAttendance(
   id: number | string,
-  attendanceRecords: Array<{ userId: number | string; name?: string; status: "PRESENT" | "ABSENT" | "LATE" }>
+  attendanceRecords: Array<{ userId: number | string; name?: string; status: "PRESENT" | "ABSENT" | "LEAVE" | "EXCUSED" | "LATE" | string }>
 ): Promise<any> {
   const response = await api.post(`/events/${id}/attendance`, { attendanceRecords });
   return response.data;

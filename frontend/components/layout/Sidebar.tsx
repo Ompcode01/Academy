@@ -138,20 +138,6 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
                 <span>Dashboard</span>
               </Link>
 
-              {/* Live Sessions Link (ADMIN and SUPER_ADMIN only) */}
-              <RoleGate allowed={["ADMIN", "SUPER_ADMIN"]}>
-                <Link
-                  href="/sessions"
-                  className={`flex items-center gap-2 rounded px-2 py-1 transition-all ${
-                    pathname.startsWith("/sessions")
-                      ? "bg-[#C82333]/10 font-bold text-[#C82333]"
-                      : "text-[#212529] hover:bg-slate-200"
-                  }`}
-                >
-                  <Video className="h-3.5 w-3.5 text-red-600" />
-                  <span className="font-semibold">Live Sessions</span>
-                </Link>
-              </RoleGate>
 
               {/* Messages Link */}
               <Link

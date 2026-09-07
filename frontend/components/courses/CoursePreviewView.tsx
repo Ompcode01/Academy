@@ -38,6 +38,7 @@ import {
   Search,
 } from "lucide-react";
 import { getCourseById, selfEnrollCourse, getCourseLearnersProgress, type Course, getStorageUrl } from "@/services/api/course.service";
+import { getSessions, type SessionItem } from "@/services/api/session.service";
 import CourseAiChatbot from "@/components/courses/learner/CourseAiChatbot";
 import {
   getLearnerCourseProgress,
@@ -148,16 +149,24 @@ export default function CoursePreviewView() {
   const [selectedLearnerSummary, setSelectedLearnerSummary] = useState<LearnerProgressSummary | null>(null);
   const [isLearnerModalOpen, setIsLearnerModalOpen] = useState(false);
   const [learnerSearch, setLearnerSearch] = useState("");
+  const [courseSessions, setCourseSessions] = useState<SessionItem[]>([]);
 
   // Load course details & learner progress strictly from DB
   const loadCourseAndProgress = async () => {
     if (!courseId) return;
     setLoading(true);
+    let parsedModules: ModuleItem[] = [];
     try {
-      const [courseRes, progRes] = await Promise.all([
+      const [courseRes, progRes, allSessions] = await Promise.all([
         getCourseById(courseId),
         getLearnerCourseProgress(courseId),
+        getSessions().catch(() => []),
       ]);
+
+      if (Array.isArray(allSessions)) {
+        const matchingSessions = allSessions.filter((s) => String(s.courseId) === String(courseId));
+        setCourseSessions(matchingSessions);
+      }
 
       if (courseRes?.success && courseRes.data) {
         const c = courseRes.data;
@@ -183,7 +192,7 @@ export default function CoursePreviewView() {
 
         if (c.sections && c.sections.length > 0) {
           const expandedIds: number[] = [];
-          const parsed: ModuleItem[] = c.sections.map((sec: any, sIdx: number) => {
+          parsedModules = c.sections.map((sec: any, sIdx: number) => {
             const mId = sec.id ? Number(sec.id) : sIdx + 1;
             expandedIds.push(mId);
             return {
@@ -206,7 +215,7 @@ export default function CoursePreviewView() {
             };
           });
 
-          setModules(parsed);
+          setModules(parsedModules);
           setExpandedModules(expandedIds);
 
           // If contentId or sectionId query param exists (e.g. from Global Search navigation)
@@ -217,7 +226,7 @@ export default function CoursePreviewView() {
 
           let targetLesson: LessonItem | null = null;
           if (targetContentId) {
-            for (const m of parsed) {
+            for (const m of parsedModules) {
               const match = m.lessons.find((l) => Number(l.id) === targetContentId);
               if (match) {
                 targetLesson = match;
@@ -225,7 +234,7 @@ export default function CoursePreviewView() {
               }
             }
           } else if (targetSectionId) {
-            const targetMod = parsed.find((m) => Number(m.id) === targetSectionId);
+            const targetMod = parsedModules.find((m) => Number(m.id) === targetSectionId);
             if (targetMod && targetMod.lessons[0]) {
               targetLesson = targetMod.lessons[0];
             }
@@ -234,8 +243,8 @@ export default function CoursePreviewView() {
           if (targetLesson) {
             setSelectedLesson(targetLesson);
             setViewMode("player");
-          } else if (parsed[0]?.lessons[0]) {
-            setSelectedLesson(parsed[0].lessons[0]);
+          } else if (parsedModules[0]?.lessons[0]) {
+            setSelectedLesson(parsedModules[0].lessons[0]);
           } else {
             setSelectedLesson(null);
           }
@@ -248,7 +257,21 @@ export default function CoursePreviewView() {
 
       if (progRes) {
         setProgressData(progRes);
-        setCompletedLessonIds(progRes.completedLessonIds || []);
+        let loadedIds = progRes.completedLessonIds || [];
+
+        const isAlreadyDone =
+          progRes.enrollment?.status === "COMPLETED" ||
+          Boolean(progRes.enrollment?.completedAt) ||
+          Number(progRes.enrollment?.progress || 0) >= 100 ||
+          Boolean((progRes as any)?.issuedCert) ||
+          Boolean((progRes as any)?.issuedCertificate);
+
+        if (isAlreadyDone && parsedModules.length > 0) {
+          const allLessonIds = parsedModules.flatMap((m: ModuleItem) => m.lessons.map((l: LessonItem) => l.id));
+          loadedIds = Array.from(new Set([...loadedIds, ...allLessonIds]));
+        }
+
+        setCompletedLessonIds(loadedIds);
         setProgressPercent(Number(progRes.enrollment?.progress || 0));
       }
     } catch (err) {
@@ -398,6 +421,24 @@ export default function CoursePreviewView() {
         break;
       }
 
+      case "EXTERNAL_LINK":
+      case "UDEMY":
+      case "LINK":
+      case "RESOURCE":
+      case "URL": {
+        if (!hasClickedExternalLink) {
+          return { eligible: false, reason: `Please click 'Launch Content Resource' to open and review the external material first.` };
+        }
+        const minRequiredSeconds = 30;
+        if (itemTimeSpent < minRequiredSeconds) {
+          return {
+            eligible: false,
+            reason: `Minimum review time required: Please spend at least ${minRequiredSeconds}s reviewing the content (Current time: ${itemTimeSpent}s / ${minRequiredSeconds}s).`,
+          };
+        }
+        break;
+      }
+
       default:
         // No time restrictions for SCORM, PPT, PDF, Articles, Udemy, YouTube, or External Links
         break;
@@ -494,16 +535,110 @@ export default function CoursePreviewView() {
     }
   };
 
+  const validateCertificateEligibility = (): { eligible: boolean; reason?: string } => {
+    // 1. Basic Course Completion Check
+    if (!isCourseFullyCompleted) {
+      return {
+        eligible: false,
+        reason: `Certificate Locked (${computedProgressPercent}% Completed) — Please complete 100% of all course sections and lessons first.`
+      };
+    }
+
+    // 2. Quiz Score Check: Quiz score must be >= 75%
+    const allQuizLessons = modules.flatMap((m) =>
+      m.lessons.filter((l) => (l.contentType || "").toUpperCase() === "QUIZ" || (l.contentType || "").toUpperCase() === "ASSESSMENT")
+    );
+
+    for (const quiz of allQuizLessons) {
+      const submissions = (progressData?.submissions || []).filter(
+        (s: any) => (s.submissionType === "QUIZ" || s.type === "QUIZ") &&
+          ((s.contentId && String(s.contentId) === String(quiz.id)) || (s.contentItem?.id && String(s.contentItem.id) === String(quiz.id)))
+      );
+      if (submissions.length === 0) {
+        return {
+          eligible: false,
+          reason: `Certificate Locked — You must attempt and pass Quiz "${quiz.title}" with a score of at least 75%.`
+        };
+      }
+      const highestScore = Math.max(...submissions.map((s: any) => Number(s.percentage || s.score || 0)));
+      if (highestScore < 75) {
+        return {
+          eligible: false,
+          reason: `Certificate Locked — Quiz "${quiz.title}" requires a minimum passing score of 75% (Your current score is ${highestScore}%).`
+        };
+      }
+    }
+
+    // 3. Assignment Evaluation Check: Must be evaluated/graded by Admin/Teacher/SA
+    const allAssignmentLessons = modules.flatMap((m) =>
+      m.lessons.filter((l) =>
+        ["ASSIGNMENT", "PROJECT", "MINI_PROJECT"].includes((l.contentType || "").toUpperCase())
+      )
+    );
+
+    for (const assign of allAssignmentLessons) {
+      const submission = (progressData?.submissions || []).find(
+        (s: any) => (s.submissionType === "ASSIGNMENT" || s.type === "ASSIGNMENT") &&
+          ((s.contentId && String(s.contentId) === String(assign.id)) || (s.contentItem?.id && String(s.contentItem.id) === String(assign.id)))
+      );
+      if (!submission) {
+        return {
+          eligible: false,
+          reason: `Certificate Locked — Assignment "${assign.title}" has not been submitted yet.`
+        };
+      }
+      const isGraded = submission.status === "GRADED" || submission.status === "PASSED" || Boolean((submission as any).gradedAt) || (submission.score !== undefined && submission.score > 0);
+      if (!isGraded) {
+        return {
+          eligible: false,
+          reason: `Certificate Locked — Assignment "${assign.title}" is pending evaluation and grading by Admin/Instructor.`
+        };
+      }
+    }
+
+    // 4. Live Session Attendance Check: Must be marked PRESENT or EXCUSED
+    if (courseSessions && courseSessions.length > 0) {
+      const userEmpId = user?.employeeId ? String(user.employeeId) : String(user?.id || "");
+      for (const session of courseSessions) {
+        if (!session.attendanceData) {
+          return {
+            eligible: false,
+            reason: `Certificate Locked — Attendance for live session "${session.title}" has not been marked yet. Instructor/Admin must mark attendance as PRESENT.`
+          };
+        }
+        try {
+          const parsed = JSON.parse(session.attendanceData);
+          if (Array.isArray(parsed)) {
+            const userRec = parsed.find((p: any) => String(p.userId) === userEmpId || String(p.userId) === String(user?.id));
+            if (!userRec || (userRec.status !== "PRESENT" && userRec.status !== "EXCUSED")) {
+              const currentStatus = userRec?.status || "UNMARKED / ABSENT";
+              return {
+                eligible: false,
+                reason: `Certificate Locked — Attendance for live session "${session.title}" is marked as "${currentStatus}". Instructor/Admin must mark attendance as PRESENT or EXCUSED to unlock certificate.`
+              };
+            }
+          }
+        } catch (e) {
+          return {
+            eligible: false,
+            reason: `Certificate Locked — Attendance for live session "${session.title}" must be marked PRESENT by Instructor/Admin.`
+          };
+        }
+      }
+    }
+
+    return { eligible: true };
+  };
+
   const handleCertificateClick = () => {
     if (isGuest) {
       setGuestModalLessonTitle(null);
       setIsGuestModalOpen(true);
       return;
     }
-    if (!isCourseFullyCompleted) {
-      toast.error(
-        `Certificate Locked (${computedProgressPercent}% Completed) — Please complete 100% of all course sections and lessons to unlock your official certificate.`
-      );
+    const eligibility = validateCertificateEligibility();
+    if (!eligibility.eligible) {
+      toast.error(eligibility.reason || "Certificate locked.");
       return;
     }
     setIsCertModalOpen(true);
@@ -576,8 +711,6 @@ export default function CoursePreviewView() {
   const prevLesson = currentLessonIndex > 0 ? allLessonsFlat[currentLessonIndex - 1] : null;
   const nextLesson = currentLessonIndex < allLessonsFlat.length - 1 ? allLessonsFlat[currentLessonIndex + 1] : null;
 
-  const isSelectedLessonCompleted = selectedLesson ? completedLessonIds.includes(selectedLesson.id) : false;
-
   // Grandfathered / Retained Completion check for learners who already completed or hold an issued certificate
   const isEnrollmentAlreadyCompleted =
     progressData?.enrollment?.status === "COMPLETED" ||
@@ -589,6 +722,12 @@ export default function CoursePreviewView() {
   const isCourseFullyCompleted =
     isEnrollmentAlreadyCompleted ||
     (totalContentsCount > 0 && completedLessonIds.length >= totalContentsCount);
+
+  const isLessonCompleted = (lessonId: number): boolean => {
+    return completedLessonIds.includes(lessonId) || isCourseFullyCompleted;
+  };
+
+  const isSelectedLessonCompleted = selectedLesson ? isLessonCompleted(selectedLesson.id) : false;
 
   const computedProgressPercent = isCourseFullyCompleted
     ? 100
@@ -1090,9 +1229,9 @@ export default function CoursePreviewView() {
                                       handleToggleLessonComplete(lesson.id);
                                     }}
                                     className="p-0.5 rounded-full hover:bg-muted/80 transition-transform cursor-pointer shrink-0"
-                                    title={completedLessonIds.includes(lesson.id) ? "Click to mark as uncompleted" : "Click to mark as completed"}
+                                    title={isLessonCompleted(lesson.id) ? "Click to mark as uncompleted" : "Click to mark as completed"}
                                   >
-                                    {completedLessonIds.includes(lesson.id) ? (
+                                    {isLessonCompleted(lesson.id) ? (
                                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 hover:scale-110 transition-transform" />
                                     ) : (
                                       <Circle className="h-3.5 w-3.5 text-muted-foreground hover:text-emerald-500 hover:scale-110 transition-transform" />
@@ -1570,20 +1709,39 @@ export default function CoursePreviewView() {
                   <div className="p-8 bg-card border border-border rounded-xl text-center space-y-4">
                     <ExternalLink className="h-10 w-10 text-primary mx-auto" />
                     <div>
-                      <h3 className="text-base font-bold text-foreground">Content Resource</h3>
+                      <h3 className="text-base font-bold text-foreground">{selectedLesson.title}</h3>
                       <p className="text-xs text-muted-foreground max-w-md mx-auto mt-1">
-                        This lesson links to interactive material configured by the instructor.
+                        This lesson links to interactive material or external learning resource configured by the instructor.
                       </p>
                     </div>
-                    <Button
-                      onClick={() => {
-                        setHasClickedExternalLink(true);
-                        window.open(getStorageUrl(selectedLesson.contentUrl?.trim()), "_blank", "noopener,noreferrer");
-                      }}
-                      className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs gap-2 px-6 h-10 shadow cursor-pointer"
-                    >
-                      <ExternalLink className="h-4 w-4" /> Launch Content Resource
-                    </Button>
+
+                    <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+                      {!hasClickedExternalLink ? (
+                        <Badge className="bg-amber-500/10 text-amber-600 border border-amber-500/20 font-bold">
+                          Launch Required — Open link before marking complete
+                        </Badge>
+                      ) : itemTimeSpent < 30 ? (
+                        <Badge className="bg-blue-500/10 text-blue-600 border border-blue-500/20 font-bold animate-pulse">
+                          Reviewing Content: {itemTimeSpent}s / 30s required
+                        </Badge>
+                      ) : (
+                        <Badge className="bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 font-bold">
+                          Review Requirement Met ✓ (Time Spent: {itemTimeSpent}s)
+                        </Badge>
+                      )}
+                    </div>
+
+                    <div>
+                      <Button
+                        onClick={() => {
+                          setHasClickedExternalLink(true);
+                          window.open(getStorageUrl(selectedLesson.contentUrl?.trim()), "_blank", "noopener,noreferrer");
+                        }}
+                        className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs gap-2 px-6 h-10 shadow cursor-pointer"
+                      >
+                        <ExternalLink className="h-4 w-4" /> Launch Content Resource
+                      </Button>
+                    </div>
                   </div>
                 ) : (
                   <div
@@ -1933,7 +2091,7 @@ export default function CoursePreviewView() {
 
           <div className="divide-y divide-border flex-1">
             {modules.map((mod, idx) => {
-              const secCompletedCount = mod.lessons.filter((l) => completedLessonIds.includes(l.id)).length;
+              const secCompletedCount = mod.lessons.filter((l) => isLessonCompleted(l.id)).length;
               return (
                 <div key={mod.id} className="bg-card">
                   <div
@@ -1960,7 +2118,7 @@ export default function CoursePreviewView() {
                           className="h-6 px-2 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20"
                         >
                           <CheckCircle2 className="h-3 w-3" />
-                          {mod.lessons.length > 0 && mod.lessons.every((l) => completedLessonIds.includes(l.id))
+                          {mod.lessons.length > 0 && mod.lessons.every((l) => isLessonCompleted(l.id))
                             ? "Done"
                             : "Mark Section"}
                         </Button>
@@ -1974,7 +2132,7 @@ export default function CoursePreviewView() {
                   {expandedModules.includes(mod.id) && (
                     <div className="divide-y divide-border">
                       {mod.lessons.map((les) => {
-                        const isCompleted = completedLessonIds.includes(les.id);
+                        const isCompleted = isLessonCompleted(les.id);
                         const isSelected = selectedLesson?.id === les.id;
 
                         return (

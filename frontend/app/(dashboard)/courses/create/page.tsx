@@ -11,6 +11,7 @@ import EnrollmentForm, { EnrollmentRuleData } from "@/components/courses/wizard/
 import CertificateForm, { CertificateRuleData } from "@/components/courses/wizard/CertificateForm";
 import FeedbackStepForm, { FeedbackRuleData } from "@/components/courses/wizard/FeedbackStepForm";
 import ReviewPublishForm from "@/components/courses/wizard/ReviewPublishForm";
+import SessionsStepForm from "@/components/courses/wizard/SessionsStepForm";
 import { getCourseById, createCourse, updateCourse } from "@/services/api/course.service";
 import { buildCoursePayload, hasDraftWorthSaving } from "@/lib/courseWizardPayload";
 import { useAuthStore } from "@/store/auth.store";
@@ -24,11 +25,12 @@ import { Button } from "@/components/ui/button";
 const wizardSteps = [
   { number: 1, label: "Basic Info" },
   { number: 2, label: "Curriculum & Content" },
-  { number: 3, label: "Assessments" },
-  { number: 4, label: "Enrollment" },
-  { number: 5, label: "Course Feedback" },
-  { number: 6, label: "Certificate" },
-  { number: 7, label: "Review & Publish" },
+  { number: 3, label: "Live Sessions" },
+  { number: 4, label: "Assessments" },
+  { number: 5, label: "Enrollment" },
+  { number: 6, label: "Course Feedback" },
+  { number: 7, label: "Certificate" },
+  { number: 8, label: "Review & Publish" },
 ];
 
 function CreateCourseContent() {
@@ -509,6 +511,16 @@ function CreateCourseContent() {
         );
       case 3:
         return (
+          <SessionsStepForm
+            courseId={draftId}
+            basicInfoTitle={wizardState.basicInfo.title}
+            onNext={handleNext}
+            onBack={handleBack}
+            onSkip={handleNext}
+          />
+        );
+      case 4:
+        return (
           <AssessmentsForm
             sections={wizardState.sections}
             onSectionsChange={(newSections) =>
@@ -519,7 +531,7 @@ function CreateCourseContent() {
             onCancel={handleCancel}
           />
         );
-      case 4:
+      case 5:
         return (
           <EnrollmentForm
             courseId={draftId}
@@ -530,7 +542,7 @@ function CreateCourseContent() {
             onCancel={handleCancel}
           />
         );
-      case 5:
+      case 6:
         return (
           <FeedbackStepForm
             data={wizardState.feedback}
@@ -540,7 +552,7 @@ function CreateCourseContent() {
             onCancel={handleCancel}
           />
         );
-      case 6:
+      case 7:
         return (
           <CertificateForm
             data={wizardState.certificate}
@@ -551,7 +563,7 @@ function CreateCourseContent() {
             onCancel={handleCancel}
           />
         );
-      case 7:
+      case 8:
         return (
           <ReviewPublishForm
             courseId={draftId}

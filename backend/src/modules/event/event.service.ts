@@ -99,6 +99,22 @@ export class EventService {
         action: "CREATED",
         actorId: data.creatorId ? BigInt(data.creatorId) : undefined,
       });
+
+      if (created.courseId) {
+        const course = await prisma.course.findUnique({
+          where: { id: created.courseId },
+          select: { title: true },
+        });
+        if (course) {
+          await notificationService.notifyCourseUpdated({
+            courseId: created.courseId,
+            courseTitle: course.title,
+            updaterName: data.creatorName || "Instructor",
+            addedOrUpdatedTitle: created.title,
+            contentType: "Live Interactive Session",
+          });
+        }
+      }
     } catch (err) {
       console.error("Failed to trigger calendar event creation notification:", err);
     }

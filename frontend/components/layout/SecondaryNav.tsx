@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, GraduationCap, Calendar, Layout, Users, TrendingUp, Settings, ShieldCheck } from "lucide-react";
+import { LayoutDashboard, GraduationCap, Calendar, Layout, Users, TrendingUp, Settings, ShieldCheck, UserCheck } from "lucide-react";
 import { useAuthStore } from "@/store/auth.store";
 import { ROLES } from "@/lib/rbac";
 
@@ -26,6 +26,7 @@ export default function SecondaryNav({ isSidebarOpen, onToggleSidebar }: Seconda
   if (userRole === ROLES.SUPER_ADMIN) {
     navItems.push(
       { label: "Users", href: "/users", icon: Users },
+      { label: "Attendance", href: "/attendance", icon: UserCheck },
       { label: "Reports", href: "/reports", icon: TrendingUp },
       { label: "Audit Logs", href: "/admin/audit-logs", icon: ShieldCheck },
       { label: "Settings", href: "/settings", icon: Settings }
@@ -33,11 +34,13 @@ export default function SecondaryNav({ isSidebarOpen, onToggleSidebar }: Seconda
   } else if (userRole === ROLES.ADMIN) {
     navItems.push(
       { label: "Users", href: "/users", icon: Users },
+      { label: "Attendance", href: "/attendance", icon: UserCheck },
       { label: "Reports", href: "/reports", icon: TrendingUp },
       { label: "Settings", href: "/settings", icon: Settings }
     );
   } else if (userRole === ROLES.TEACHER) {
     navItems.push(
+      { label: "Attendance", href: "/attendance", icon: UserCheck },
       { label: "Reports", href: "/reports", icon: TrendingUp }
     );
   }

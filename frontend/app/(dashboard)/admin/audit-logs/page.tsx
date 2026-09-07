@@ -262,55 +262,58 @@ export default function SuperAdminAuditLogsPage() {
 
         {/* Audit Log Modal Viewer */}
         <Dialog open={!!selectedLog} onOpenChange={(open) => !open && setSelectedLog(null)}>
-          <DialogContent className="max-w-2xl">
-            <DialogHeader>
-              <DialogTitle className="text-sm font-bold flex items-center gap-2">
-                <FileCode2 className="h-4 w-4 text-primary" /> Audit Log Event Detail #{selectedLog?.id}
+          <DialogContent className="sm:max-w-2xl w-full">
+            <DialogHeader className="border-b border-border/60 pb-3">
+              <DialogTitle className="text-base font-bold flex items-center gap-2 text-foreground">
+                <FileCode2 className="h-5 w-5 text-primary" /> Audit Log Event Detail #{selectedLog?.id}
               </DialogTitle>
-              <DialogDescription className="text-xs">
-                Detailed record of action executed by {selectedLog?.actorName} ({selectedLog?.username})
+              <DialogDescription className="text-xs text-muted-foreground">
+                Detailed record of action executed by <span className="font-semibold text-foreground">{selectedLog?.actorName}</span>
               </DialogDescription>
             </DialogHeader>
 
             {selectedLog && (
-              <div className="space-y-3 pt-2 text-xs">
-                <div className="grid grid-cols-2 gap-2 bg-muted/40 p-3 rounded-lg border border-border/60">
+              <div className="space-y-4 pt-2 text-xs">
+                {/* 2-Column Info Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-muted/30 p-4 rounded-xl border border-border/60">
                   <div>
-                    <span className="text-muted-foreground block text-[10px]">Actor Name</span>
-                    <span className="font-bold text-foreground">{selectedLog.actorName}</span>
+                    <span className="text-muted-foreground block text-[10px] uppercase font-bold tracking-wider">Actor Name</span>
+                    <span className="font-bold text-foreground text-sm">{selectedLog.actorName}</span>
                   </div>
                   <div>
-                    <span className="text-muted-foreground block text-[10px]">Username</span>
+                    <span className="text-muted-foreground block text-[10px] uppercase font-bold tracking-wider">Username</span>
                     <span className="font-mono font-bold text-primary">{selectedLog.username || "N/A"}</span>
                   </div>
                   <div>
-                    <span className="text-muted-foreground block text-[10px]">Business Unit Name</span>
+                    <span className="text-muted-foreground block text-[10px] uppercase font-bold tracking-wider">Business Unit Name</span>
                     <span className="font-semibold text-foreground">{selectedLog.departmentName || "Global / System"}</span>
                   </div>
                   <div>
-                    <span className="text-muted-foreground block text-[10px]">Action Code</span>
-                    <span className="font-mono font-bold text-amber-600">{selectedLog.action}</span>
+                    <span className="text-muted-foreground block text-[10px] uppercase font-bold tracking-wider">Action Code</span>
+                    <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{selectedLog.action}</span>
                   </div>
                   <div>
-                    <span className="text-muted-foreground block text-[10px]">Timestamp</span>
+                    <span className="text-muted-foreground block text-[10px] uppercase font-bold tracking-wider">Timestamp</span>
                     <span className="font-mono text-muted-foreground">{new Date(selectedLog.timestamp).toLocaleString()}</span>
                   </div>
                   <div>
-                    <span className="text-muted-foreground block text-[10px]">IP Address</span>
+                    <span className="text-muted-foreground block text-[10px] uppercase font-bold tracking-wider">IP Address</span>
                     <span className="font-mono text-muted-foreground">{selectedLog.ipAddress || "Unknown"}</span>
                   </div>
                 </div>
 
-                <div>
-                  <span className="text-[11px] font-bold text-foreground block mb-1">Event Description &amp; Details:</span>
-                  <div className="p-3 bg-card border border-border/80 rounded-lg text-foreground font-mono text-[11px] leading-relaxed">
+                {/* Event Details */}
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-bold text-foreground uppercase tracking-wider block">Event Description &amp; Details</span>
+                  <div className="p-3.5 bg-card border border-border/80 rounded-xl text-foreground font-mono text-xs leading-relaxed break-words shadow-sm">
                     {selectedLog.detail}
                   </div>
                 </div>
 
-                <div>
-                  <span className="text-[11px] font-bold text-foreground block mb-1">Raw Event Payload:</span>
-                  <pre className="p-3 bg-slate-950 text-slate-100 rounded-lg text-[10px] font-mono overflow-x-auto">
+                {/* Raw Event Payload */}
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-bold text-foreground uppercase tracking-wider block">Raw Event Payload</span>
+                  <pre className="p-4 bg-slate-950 text-slate-100 rounded-xl text-[11px] font-mono overflow-x-auto max-h-56 leading-relaxed shadow-inner border border-slate-800">
                     {JSON.stringify(selectedLog, null, 2)}
                   </pre>
                 </div>

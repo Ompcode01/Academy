@@ -19,18 +19,25 @@ import {
   Award,
   Sparkles,
   ShieldCheck,
+  Palmtree,
+  ShieldAlert,
+  UserX,
+  UserMinus
 } from "lucide-react";
 import { SessionItem, saveSessionAttendance } from "@/services/api/session.service";
 import toast from "react-hot-toast";
-
 import { getEmployees } from "@/services/api/org.service";
+import { getCourseLearnersProgress } from "@/services/api/course.service";
+
+export type AttendanceStatus = "PRESENT" | "ABSENT" | "LEAVE" | "EXCUSED";
 
 export interface StudentRecord {
   userId: number | string;
   name: string;
   code: string;
   email: string;
-  status: "PRESENT" | "ABSENT";
+  status: AttendanceStatus;
+  isEnrolled?: boolean;
 }
 
 const DEFAULT_EMPLOYEES: StudentRecord[] = [
@@ -72,93 +79,97 @@ export default function TakeAttendanceModal({ session, isOpen, onClose, onSucces
   const [students, setStudents] = useState<StudentRecord[]>(DEFAULT_EMPLOYEES);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
+  const [statusTab, setStatusTab] = useState<"ALL" | "PRESENT" | "ABSENT" | "LEAVE" | "EXCUSED">("ALL");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     async function loadSessionAttendance() {
       if (!session) return;
-      if (session.attendanceData) {
-        try {
-          const parsed = JSON.parse(session.attendanceData);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setStudents(parsed);
-            return;
-          }
-        } catch (err) {
-          console.error("Failed to parse attendance data:", err);
-        }
-      }
+      setLoading(true);
 
       try {
+        // 1. Fetch all active organization employees
         const res = await getEmployees();
         const rawEmps = Array.isArray(res) ? res : res?.data || [];
-        if (Array.isArray(rawEmps) && rawEmps.length > 0) {
-          let list: StudentRecord[] = rawEmps.map((emp: any, idx: number) => ({
+        let baseList: StudentRecord[] = (rawEmps.length > 0 ? rawEmps : DEFAULT_EMPLOYEES).map(
+          (emp: any, idx: number) => ({
             userId: emp.id || idx + 1,
             name: `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || `User #${emp.id}`,
             code: emp.employeeCode || `EMP${String(idx + 1).padStart(3, "0")}`,
             email: emp.officialEmail || `user${emp.id}@company.com`,
-            deptId: emp.departmentId ? String(emp.departmentId) : undefined,
             status: "ABSENT",
-          }));
+          })
+        );
 
-          // Filter by Admin Enrollment (Selected Users)
-          if (session.targetUserIds) {
-            let uIds: string[] = [];
-            try {
-              const parsed = JSON.parse(session.targetUserIds);
-              if (Array.isArray(parsed) && parsed.length > 0) uIds = parsed.map(String);
-            } catch (e) {
-              if (typeof session.targetUserIds === "string") {
-                uIds = session.targetUserIds.split(",").map((s) => s.trim());
-              }
+        // 2. Fetch course-enrolled learners IDs if available
+        let enrolledUserIdsSet = new Set<string>();
+        if (session.courseId) {
+          try {
+            const courseLearnersRes = await getCourseLearnersProgress(Number(session.courseId));
+            const rawLearners = courseLearnersRes?.data || (Array.isArray(courseLearnersRes) ? courseLearnersRes : []);
+            if (Array.isArray(rawLearners)) {
+              rawLearners.forEach((item: any) => {
+                const uId = item.user?.id || item.userId || item.id;
+                if (uId) enrolledUserIdsSet.add(String(uId));
+              });
             }
-            if (uIds.length > 0) {
-              list = list.filter((emp) =>
-                uIds.includes(String(emp.userId)) ||
-                uIds.includes(emp.code) ||
-                uIds.some((u) => emp.email.toLowerCase().includes(u.toLowerCase()))
-              );
-            }
-          } 
-          // Filter by Department Scope
-          else if (session.departmentId || session.enrollmentType === "DEPARTMENT") {
-            const targetDeptId = session.departmentId ? String(session.departmentId) : null;
-            if (targetDeptId) {
-              list = list.filter((emp: any) => String(emp.deptId) === targetDeptId);
-            }
+          } catch (err) {
+            console.warn("Could not load course learners set:", err);
           }
-
-          setStudents(list);
-          return;
         }
-      } catch (e) {
-        console.warn("Failed to fetch live employees for attendance, using defaults", e);
-      }
 
-      setStudents(DEFAULT_EMPLOYEES);
+        // 3. Overlay previously saved attendance status (PRESENT, ABSENT, LEAVE, EXCUSED)
+        let savedMap: Record<string, AttendanceStatus> = {};
+        if (session.attendanceData) {
+          try {
+            const parsed = JSON.parse(session.attendanceData);
+            if (Array.isArray(parsed)) {
+              parsed.forEach((item: any) => {
+                if (item.userId && item.status) {
+                  savedMap[String(item.userId)] = item.status as AttendanceStatus;
+                }
+              });
+            }
+          } catch (e) {
+            console.error("Failed to parse attendance data:", e);
+          }
+        }
+
+        // 4. Combine into complete attendance roster
+        const finalRoster = baseList.map((student) => {
+          const sId = String(student.userId);
+          const status = savedMap[sId] || student.status || "ABSENT";
+          const isEnrolled = enrolledUserIdsSet.size === 0 || enrolledUserIdsSet.has(sId);
+          return {
+            ...student,
+            status,
+            isEnrolled,
+          };
+        });
+
+        setStudents(finalRoster);
+      } catch (err) {
+        console.error("Failed to load session attendance roster:", err);
+        setStudents(DEFAULT_EMPLOYEES);
+      } finally {
+        setLoading(false);
+      }
     }
 
     loadSessionAttendance();
   }, [session]);
 
-  if (!session) return null;
-
-  const toggleStatus = (userId: number | string) => {
+  const setStudentStatus = (userId: number | string, newStatus: AttendanceStatus) => {
     setStudents((prev) =>
-      prev.map((s) =>
-        s.userId === userId
-          ? { ...s, status: s.status === "PRESENT" ? "ABSENT" : "PRESENT" }
-          : s
-      )
+      prev.map((s) => (s.userId === userId ? { ...s, status: newStatus } : s))
     );
   };
 
-  const markAll = (status: "PRESENT" | "ABSENT") => {
+  const markAll = (status: AttendanceStatus) => {
     setStudents((prev) => prev.map((s) => ({ ...s, status })));
   };
 
-  // CSV Attendance Report Upload Handler (MS Teams / Zoom / Excel format support)
+  // CSV Attendance Report Upload Handler
   const handleCsvUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -169,8 +180,8 @@ export default function TakeAttendanceModal({ session, isOpen, onClose, onSucces
       if (!text) return;
 
       const lowerText = text.toLowerCase();
-
       let matchedCount = 0;
+
       setStudents((prev) =>
         prev.map((student) => {
           const studentEmail = (student.email || "").toLowerCase();
@@ -189,15 +200,16 @@ export default function TakeAttendanceModal({ session, isOpen, onClose, onSucces
             isPresent = true;
           }
 
-          if (isPresent) matchedCount++;
-          return {
-            ...student,
-            status: isPresent ? "PRESENT" : "ABSENT",
-          };
+          if (isPresent) {
+            matchedCount++;
+            return { ...student, status: "PRESENT" };
+          }
+          // Non-matching students retain their existing status (ABSENT, LEAVE, or EXCUSED)
+          return student;
         })
       );
 
-      toast.success(`Attendance CSV Processed! ${matchedCount} employee(s) verified & marked PRESENT.`);
+      toast.success(`CSV Processed! ${matchedCount} employee(s) matched & marked PRESENT. You can manually assign On Leave or Excused for remaining employees.`);
       if (fileInputRef.current) fileInputRef.current.value = "";
     };
 
@@ -205,10 +217,11 @@ export default function TakeAttendanceModal({ session, isOpen, onClose, onSucces
   };
 
   const handleSave = async () => {
+    if (!session) return;
     setLoading(true);
     try {
       await saveSessionAttendance(session.id, students);
-      toast.success(`Attendance saved! Eligible learners can now download their certificates.`);
+      toast.success(`Attendance saved! Eligible learners (Present & Excused) can download certificates.`);
       onSuccess();
       onClose();
     } catch (err: any) {
@@ -219,32 +232,48 @@ export default function TakeAttendanceModal({ session, isOpen, onClose, onSucces
     }
   };
 
-  const filtered = students.filter(
-    (s) =>
-      s.name.toLowerCase().includes(search.toLowerCase()) ||
-      (s.email && s.email.toLowerCase().includes(search.toLowerCase())) ||
-      (s.code && s.code.toLowerCase().includes(search.toLowerCase()))
-  );
+  if (!session) return null;
+
+  // Filter by Search & Status Tab
+  const filtered = students.filter((s) => {
+    // Status Tab Filter
+    if (statusTab !== "ALL" && s.status !== statusTab) return false;
+
+    // Text Search Filter
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      return (
+        s.name.toLowerCase().includes(q) ||
+        (s.email && s.email.toLowerCase().includes(q)) ||
+        (s.code && s.code.toLowerCase().includes(q))
+      );
+    }
+    return true;
+  });
 
   const presentCount = students.filter((s) => s.status === "PRESENT").length;
   const absentCount = students.filter((s) => s.status === "ABSENT").length;
+  const leaveCount = students.filter((s) => s.status === "LEAVE").length;
+  const excusedCount = students.filter((s) => s.status === "EXCUSED").length;
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-0 overflow-hidden">
-        <DialogHeader className="p-6 bg-slate-900 text-white flex flex-row items-center justify-between border-b border-slate-800">
+      <DialogContent className="sm:max-w-6xl w-full max-w-[96vw] h-[92vh] max-h-[92vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-0 flex flex-col overflow-hidden">
+        {/* Header */}
+        <DialogHeader className="p-6 bg-slate-900 text-white flex flex-row items-center justify-between border-b border-slate-800 shrink-0">
           <div>
             <DialogTitle className="text-xl font-bold flex items-center gap-2 text-white">
-              <UserCheck className="h-5 w-5 text-red-500" />
-              <span>Session Attendance &amp; Certificate Eligibility</span>
+              <UserCheck className="h-6 w-6 text-red-500" />
+              <span>Session Attendance &amp; Certificate Eligibility Roster</span>
             </DialogTitle>
             <p className="text-xs text-slate-400 mt-1">
-              Session: <strong className="text-white">{session.title}</strong> ({session.eventTime || "Scheduled"})
+              Session: <strong className="text-white">{session.title}</strong> ({session.eventTime || "Scheduled"}) &bull; Total Eligible Employees: <strong className="text-emerald-400">{students.length}</strong>
             </p>
           </div>
         </DialogHeader>
 
-        <div className="p-6 space-y-5">
+        {/* Scrollable Content Body */}
+        <div className="p-6 space-y-5 flex-1 overflow-y-auto">
           {/* CSV File Upload Banner */}
           <div className="p-4 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/50 dark:bg-red-950/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div className="space-y-1">
@@ -253,7 +282,7 @@ export default function TakeAttendanceModal({ session, isOpen, onClose, onSucces
                 <span>Upload MS Teams / Zoom CSV Attendance Report</span>
               </div>
               <p className="text-[11px] text-red-700 dark:text-red-400">
-                Upload your meeting attendance CSV (containing participant Email IDs). System will auto-verify attendees &amp; unlock certificates.
+                Upload participant CSV report. Matching attendees will be automatically marked <strong>PRESENT</strong>. You can manually adjust remaining employees as <strong>ON LEAVE</strong> or <strong>EXCUSED</strong>.
               </p>
             </div>
 
@@ -269,7 +298,7 @@ export default function TakeAttendanceModal({ session, isOpen, onClose, onSucces
               <Button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl shadow-xs gap-2 h-9 px-4"
+                className="bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl shadow-xs gap-2 h-9 px-4 cursor-pointer"
               >
                 <Upload className="h-3.5 w-3.5" />
                 Upload CSV Attendance
@@ -277,24 +306,110 @@ export default function TakeAttendanceModal({ session, isOpen, onClose, onSucces
             </div>
           </div>
 
-          {/* Quick Stats & Mark All Actions */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/60 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-            <div className="flex items-center gap-4 text-xs font-bold">
-              <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="h-4 w-4" /> Present ({presentCount})
-              </span>
-              <span className="flex items-center gap-1.5 text-red-600 dark:text-red-400">
-                <XCircle className="h-4 w-4" /> Absent ({absentCount})
-              </span>
+          {/* Quick Stat Summary Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 p-3 rounded-xl flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block">Present</span>
+                <span className="text-xl font-extrabold text-emerald-900 dark:text-emerald-200">{presentCount}</span>
+              </div>
+              <CheckCircle2 className="h-5 w-5 text-emerald-600" />
             </div>
 
+            <div className="bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 p-3 rounded-xl flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-red-700 dark:text-red-400 block">Absent</span>
+                <span className="text-xl font-extrabold text-red-900 dark:text-red-200">{absentCount}</span>
+              </div>
+              <XCircle className="h-5 w-5 text-red-600" />
+            </div>
+
+            <div className="bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 p-3 rounded-xl flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400 block">On Leave</span>
+                <span className="text-xl font-extrabold text-blue-900 dark:text-blue-200">{leaveCount}</span>
+              </div>
+              <Palmtree className="h-5 w-5 text-blue-600" />
+            </div>
+
+            <div className="bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900 p-3 rounded-xl flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700 dark:text-purple-400 block">Excused</span>
+                <span className="text-xl font-extrabold text-purple-900 dark:text-purple-200">{excusedCount}</span>
+              </div>
+              <ShieldCheck className="h-5 w-5 text-purple-600" />
+            </div>
+          </div>
+
+          {/* 4 Status Category Tabs & Search Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+            {/* 4 Separate Category Tabs */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setStatusTab("ALL")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  statusTab === "ALL"
+                    ? "bg-slate-900 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700"
+                }`}
+              >
+                All Learners ({students.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusTab("PRESENT")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
+                  statusTab === "PRESENT"
+                    ? "bg-emerald-600 text-white shadow-sm"
+                    : "text-emerald-700 hover:bg-emerald-100 dark:hover:bg-emerald-950/50"
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" /> Present ({presentCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusTab("ABSENT")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
+                  statusTab === "ABSENT"
+                    ? "bg-red-600 text-white shadow-sm"
+                    : "text-red-700 hover:bg-red-100 dark:hover:bg-red-950/50"
+                }`}
+              >
+                <XCircle className="h-3.5 w-3.5" /> Absent ({absentCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusTab("LEAVE")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
+                  statusTab === "LEAVE"
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-blue-700 hover:bg-blue-100 dark:hover:bg-blue-950/50"
+                }`}
+              >
+                <Palmtree className="h-3.5 w-3.5" /> On Leave ({leaveCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusTab("EXCUSED")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
+                  statusTab === "EXCUSED"
+                    ? "bg-purple-600 text-white shadow-sm"
+                    : "text-purple-700 hover:bg-purple-100 dark:hover:bg-purple-950/50"
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" /> Excused ({excusedCount})
+              </button>
+            </div>
+
+            {/* Batch Actions */}
             <div className="flex items-center gap-2">
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
                 onClick={() => markAll("PRESENT")}
-                className="text-xs h-8 text-emerald-700 dark:text-emerald-300 font-bold border-emerald-300 hover:bg-emerald-50"
+                className="text-[11px] h-7 text-emerald-700 dark:text-emerald-300 font-bold border-emerald-300 hover:bg-emerald-50 cursor-pointer"
               >
                 Mark All Present
               </Button>
@@ -303,79 +418,158 @@ export default function TakeAttendanceModal({ session, isOpen, onClose, onSucces
                 size="sm"
                 variant="outline"
                 onClick={() => markAll("ABSENT")}
-                className="text-xs h-8 text-red-700 dark:text-red-300 font-bold border-red-300 hover:bg-red-50"
+                className="text-[11px] h-7 text-red-700 dark:text-red-300 font-bold border-red-300 hover:bg-red-50 cursor-pointer"
               >
                 Mark All Absent
               </Button>
             </div>
           </div>
 
-          {/* Search Box */}
+          {/* Search Input */}
           <div className="relative">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
               type="text"
-              placeholder="Filter by learner name, email ID, or employee code..."
+              placeholder="Search learner name, email ID, or employee code..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-medium"
             />
           </div>
 
-          {/* Students List Table */}
-          <div className="max-h-72 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+          {/* Roster Table */}
+          <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden min-h-[300px]">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 uppercase font-bold text-[10px]">
+              <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 uppercase font-bold text-[10px] sticky top-0 z-10">
                 <tr>
-                  <th className="p-3">First name / Last name</th>
-                  <th className="p-3">Email address</th>
-                  <th className="p-3 text-center">Attendance Status</th>
-                  <th className="p-3 text-center">Certificate Download Status</th>
+                  <th className="p-3">Employee Name / Code</th>
+                  <th className="p-3">Email Address</th>
+                  <th className="p-3 text-center">Set Attendance Status</th>
+                  <th className="p-3 text-center">Current Status</th>
+                  <th className="p-3 text-center">Certificate Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {filtered.map((s) => (
-                  <tr key={s.userId} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                    <td className="p-3 font-semibold text-slate-900 dark:text-white">
-                      <div className="flex items-center gap-2">
-                        <div className="h-7 w-7 rounded-full bg-red-600/10 text-red-600 flex items-center justify-center font-bold text-xs uppercase">
-                          {s.name.charAt(0)}
-                        </div>
-                        <div>
-                          <div>{s.name}</div>
-                          <div className="text-[10px] text-muted-foreground font-mono">{s.code}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="p-3 text-slate-600 dark:text-slate-300 font-mono text-[11px]">
-                      {s.email}
-                    </td>
-                    <td className="p-3 text-center">
-                      <button
-                        type="button"
-                        onClick={() => toggleStatus(s.userId)}
-                        className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition-all border ${
-                          s.status === "PRESENT"
-                            ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-                            : "bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400 border-red-300 dark:border-red-800"
-                        }`}
-                      >
-                        {s.status === "PRESENT" ? "✓ Present" : "✕ Absent"}
-                      </button>
-                    </td>
-                    <td className="p-3 text-center">
-                      {s.status === "PRESENT" ? (
-                        <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-300 font-bold text-[10px]">
-                          <Award className="h-3 w-3 mr-1 text-amber-500" /> Certificate Eligible
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" className="text-slate-400 border-slate-300 text-[10px] font-semibold">
-                          Locked (Absent)
-                        </Badge>
-                      )}
+                {filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="p-8 text-center text-slate-400">
+                      No learners match the selected category ({statusTab}) or search criteria.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filtered.map((s) => (
+                    <tr key={s.userId} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
+                      {/* Name & Code */}
+                      <td className="p-3 font-semibold text-slate-900 dark:text-white">
+                        <div className="flex items-center gap-2">
+                          <div className="h-8 w-8 rounded-full bg-red-600/10 text-red-600 flex items-center justify-center font-bold text-xs uppercase shrink-0">
+                            {s.name.charAt(0)}
+                          </div>
+                          <div>
+                            <div className="font-bold">{s.name}</div>
+                            <div className="text-[10px] text-muted-foreground font-mono">{s.code}</div>
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Email */}
+                      <td className="p-3 text-slate-600 dark:text-slate-300 font-mono text-[11px]">
+                        {s.email}
+                      </td>
+
+                      {/* Status Action Selector: 4 Buttons */}
+                      <td className="p-3 text-center">
+                        <div className="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                          <button
+                            type="button"
+                            onClick={() => setStudentStatus(s.userId, "PRESENT")}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                              s.status === "PRESENT"
+                                ? "bg-emerald-600 text-white shadow-xs"
+                                : "text-slate-600 hover:text-emerald-700"
+                            }`}
+                            title="Mark Present"
+                          >
+                            ✓ Present
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStudentStatus(s.userId, "ABSENT")}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                              s.status === "ABSENT"
+                                ? "bg-red-600 text-white shadow-xs"
+                                : "text-slate-600 hover:text-red-700"
+                            }`}
+                            title="Mark Absent"
+                          >
+                            ✕ Absent
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStudentStatus(s.userId, "LEAVE")}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                              s.status === "LEAVE"
+                                ? "bg-blue-600 text-white shadow-xs"
+                                : "text-slate-600 hover:text-blue-700"
+                            }`}
+                            title="Mark On Leave"
+                          >
+                            🌴 Leave
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStudentStatus(s.userId, "EXCUSED")}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                              s.status === "EXCUSED"
+                                ? "bg-purple-600 text-white shadow-xs"
+                                : "text-slate-600 hover:text-purple-700"
+                            }`}
+                            title="Mark Excused"
+                          >
+                            🛡️ Excused
+                          </button>
+                        </div>
+                      </td>
+
+                      {/* Current Status Badge */}
+                      <td className="p-3 text-center">
+                        {s.status === "PRESENT" && (
+                          <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 font-bold text-[10px]">
+                            <CheckCircle2 className="h-3 w-3 mr-1" /> Present
+                          </Badge>
+                        )}
+                        {s.status === "ABSENT" && (
+                          <Badge className="bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300 font-bold text-[10px]">
+                            <XCircle className="h-3 w-3 mr-1" /> Absent
+                          </Badge>
+                        )}
+                        {s.status === "LEAVE" && (
+                          <Badge className="bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 font-bold text-[10px]">
+                            <Palmtree className="h-3 w-3 mr-1" /> On Leave
+                          </Badge>
+                        )}
+                        {s.status === "EXCUSED" && (
+                          <Badge className="bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300 font-bold text-[10px]">
+                            <ShieldCheck className="h-3 w-3 mr-1" /> Excused
+                          </Badge>
+                        )}
+                      </td>
+
+                      {/* Certificate Status */}
+                      <td className="p-3 text-center">
+                        {s.status === "PRESENT" || s.status === "EXCUSED" ? (
+                          <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-300 font-bold text-[10px]">
+                            <Award className="h-3 w-3 mr-1 text-amber-500" /> Certificate Unlocked
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="text-slate-400 border-slate-300 text-[10px] font-semibold">
+                            Locked ({s.status === "LEAVE" ? "On Leave" : "Absent"})
+                          </Badge>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -384,20 +578,20 @@ export default function TakeAttendanceModal({ session, isOpen, onClose, onSucces
           <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-amber-600 shrink-0" />
             <span>
-              <strong>Certificate Policy:</strong> Only learners marked <strong className="text-emerald-700 dark:text-emerald-300">PRESENT</strong> will have access to download their official session completion certificate.
+              <strong>Certificate Policy:</strong> Marking an employee as <strong className="text-emerald-700 dark:text-emerald-300">PRESENT</strong> or <strong className="text-purple-700 dark:text-purple-300">EXCUSED</strong> grants certificate download eligibility. Employees on <strong className="text-blue-700 dark:text-blue-300">LEAVE</strong> or <strong className="text-red-700 dark:text-red-300">ABSENT</strong> remain locked until updated by Admin/Teacher.
             </span>
           </div>
 
-          {/* Actions */}
-          <div className="flex justify-end gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
-            <Button type="button" variant="outline" onClick={onClose} className="rounded-xl">
+          {/* Footer Actions */}
+          <div className="flex justify-end gap-3 pt-2 border-t border-slate-200 dark:border-slate-800 shrink-0">
+            <Button type="button" variant="outline" onClick={onClose} className="rounded-xl font-semibold">
               Cancel
             </Button>
             <Button
               type="button"
               disabled={loading}
               onClick={handleSave}
-              className="bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl shadow-md px-6"
+              className="bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl shadow-md px-6 cursor-pointer"
             >
               {loading ? "Saving..." : "Save & Declare Certificate Eligibility"}
             </Button>
