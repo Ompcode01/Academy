@@ -8,22 +8,41 @@ class CourseRepository {
     async findAll(filters = {}, scopeWhere = {}) {
         const { search, categoryId, status, departmentId, page = 1, limit = 10 } = filters;
         const skip = (page - 1) * limit;
-        const where = { isActive: true, ...scopeWhere };
+        const where = { ...scopeWhere };
+        if (status === "ARCHIVED" || status === "INACTIVE") {
+            where.status = "ARCHIVED";
+        }
+        else if (status === "PUBLISHED" || status === "DRAFT") {
+            where.status = status;
+            where.isActive = true;
+        }
+        else if (status === "ALL" || status === "ANY" || !status) {
+            // "All Courses" view: include PUBLISHED, DRAFT, and ARCHIVED courses
+        }
         if (search) {
-            where.AND = [
-                ...(where.AND || []),
-                {
-                    OR: [
-                        { title: { contains: search } },
-                        { shortDescription: { contains: search } },
-                    ],
-                },
-            ];
+            const q = search.trim();
+            if (q) {
+                where.AND = [
+                    ...(where.AND || []),
+                    {
+                        OR: [
+                            { title: { contains: q } },
+                            { shortDescription: { contains: q } },
+                            { description: { contains: q } },
+                            { courseCode: { contains: q } },
+                            { shortName: { contains: q } },
+                            { category: { name: { contains: q } } },
+                            { department: { departmentName: { contains: q } } },
+                            { department: { departmentCode: { contains: q } } },
+                        ],
+                    },
+                ];
+            }
         }
         if (categoryId) {
             where.categoryId = BigInt(categoryId);
         }
-        if (status) {
+        if (status && status !== "ALL" && status !== "ANY") {
             where.status = status;
         }
         if (departmentId) {
@@ -73,7 +92,7 @@ class CourseRepository {
                         },
                     },
                 },
-                orderBy: { createdAt: "desc" },
+                orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
                 skip,
                 take: limit,
             }),
@@ -114,6 +133,7 @@ class CourseRepository {
                         },
                     },
                 },
+                certificateTemplate: true,
                 sections: {
                     where: { isActive: true },
                     orderBy: { sectionOrder: "asc" },
@@ -134,6 +154,8 @@ class CourseRepository {
                 creatorId: data.creatorId,
                 departmentId: data.departmentId ?? null,
                 title: data.title,
+                shortName: data.shortName ?? null,
+                courseCode: data.courseCode ?? null,
                 shortDescription: data.shortDescription,
                 description: data.description,
                 thumbnail: data.thumbnail,
@@ -141,6 +163,7 @@ class CourseRepository {
                 level: data.level,
                 language: data.language,
                 status: data.status ?? "DRAFT",
+                draftStep: data.draftStep ?? null,
                 enrollmentType: data.enrollmentType ?? "SELF",
             },
             include: {
@@ -165,9 +188,41 @@ class CourseRepository {
         });
     }
     async update(id, data) {
+        const updateData = { ...data };
+        // Strip nested relation objects and read-only timestamps if present in update payload
+        delete updateData.category;
+        delete updateData.department;
+        delete updateData.creator;
+        delete updateData.teachers;
+        delete updateData.sections;
+        delete updateData.enrollments;
+        delete updateData.certificateTemplate;
+        delete updateData.createdAt;
+        delete updateData.updatedAt;
+        if ("categoryId" in updateData) {
+            if (updateData.categoryId) {
+                updateData.category = { connect: { id: BigInt(updateData.categoryId) } };
+            }
+            delete updateData.categoryId;
+        }
+        if ("departmentId" in updateData) {
+            if (updateData.departmentId) {
+                updateData.department = { connect: { id: BigInt(updateData.departmentId) } };
+            }
+            else {
+                updateData.department = { disconnect: true };
+            }
+            delete updateData.departmentId;
+        }
+        if ("creatorId" in updateData) {
+            if (updateData.creatorId) {
+                updateData.creator = { connect: { id: BigInt(updateData.creatorId) } };
+            }
+            delete updateData.creatorId;
+        }
         return prisma_1.default.course.update({
             where: { id },
-            data,
+            data: updateData,
             include: {
                 category: true,
                 department: true,
@@ -192,7 +247,7 @@ class CourseRepository {
     async softDelete(id) {
         return prisma_1.default.course.update({
             where: { id },
-            data: { isActive: false },
+            data: { status: "ARCHIVED", isActive: true },
         });
     }
     // Section operations
@@ -203,6 +258,8 @@ class CourseRepository {
                 title: data.title,
                 description: data.description,
                 sectionOrder: data.sectionOrder,
+                targetDurationMinutes: data.targetDurationMinutes,
+                exactDurationSeconds: data.exactDurationSeconds ?? 0,
                 isPublished: data.isPublished ?? false,
             },
         });
@@ -229,6 +286,9 @@ class CourseRepository {
                 contentUrl: data.contentUrl,
                 description: data.description,
                 duration: data.duration,
+                exactDurationSeconds: data.exactDurationSeconds ?? 0,
+                durationSource: data.durationSource || "CALCULATED",
+                durationMetadata: data.durationMetadata || null,
                 contentOrder: data.contentOrder,
                 isMandatory: data.isMandatory ?? false,
                 isPublished: data.isPublished ?? false,

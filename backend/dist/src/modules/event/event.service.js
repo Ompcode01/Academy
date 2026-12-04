@@ -42,57 +42,29 @@ const serializer_1 = require("../../utils/serializer");
 const guestGrant_service_1 = __importDefault(require("../../services/guestGrant.service"));
 class EventService {
     async getAllEvents(userContext) {
-        // Auto-delete expired past events (eventDate before start of current day)
-        const startOfToday = new Date();
-        startOfToday.setHours(0, 0, 0, 0);
-        try {
-            await prisma_1.default.event.deleteMany({
-                where: {
-                    eventDate: {
-                        lt: startOfToday,
-                    },
-                },
-            });
-        }
-        catch (err) {
-            console.error("[EventService] Error purging expired past events:", err);
-        }
-        let whereClause = {
-            eventDate: {
-                gte: startOfToday,
-            },
-        };
+        let whereClause = {};
         if (userContext?.role === "GUEST") {
             const empId = userContext.employeeId ? BigInt(userContext.employeeId) : undefined;
             const { isGlobal, departmentIds } = await guestGrant_service_1.default.getGuestPermittedDepartmentIds(empId);
-            if (isGlobal) {
-                // keep eventDate filter
-            }
-            else if (departmentIds.length > 0) {
-                whereClause.AND = [
-                    {
-                        OR: [
-                            { departmentId: null },
-                            { departmentId: { in: departmentIds } },
-                        ],
-                    },
-                ];
-            }
-            else {
-                whereClause.departmentId = null;
+            if (!isGlobal) {
+                if (departmentIds.length > 0) {
+                    whereClause.OR = [
+                        { departmentId: null },
+                        { departmentId: { in: departmentIds } },
+                    ];
+                }
+                else {
+                    whereClause.departmentId = null;
+                }
             }
         }
-        else if (!userContext || userContext.role !== "SUPER_ADMIN") {
-            const deptId = userContext?.departmentId;
-            const empId = userContext?.employeeId;
-            whereClause.AND = [
-                {
-                    OR: [
-                        { departmentId: null },
-                        ...(deptId ? [{ departmentId: deptId }] : []),
-                        ...(empId ? [{ creatorId: empId }] : []),
-                    ],
-                },
+        else if (userContext && userContext.role !== "SUPER_ADMIN" && userContext.role !== "ADMIN") {
+            const deptId = userContext.departmentId;
+            const empId = userContext.employeeId;
+            whereClause.OR = [
+                { departmentId: null },
+                ...(deptId ? [{ departmentId: deptId }] : []),
+                ...(empId ? [{ creatorId: empId }] : []),
             ];
         }
         const events = await prisma_1.default.event.findMany({
@@ -119,6 +91,9 @@ class EventService {
                 departmentId: data.departmentId || null,
                 creatorId: data.creatorId || null,
                 creatorName: data.creatorName || "System Admin",
+                enrollmentType: data.enrollmentType || "ALL",
+                targetUserIds: data.targetUserIds || null,
+                certificateTemplateId: data.certificateTemplateId || null,
             },
         });
         // Automatically emit Audit Log entry
@@ -143,11 +118,44 @@ class EventService {
                 action: "CREATED",
                 actorId: data.creatorId ? BigInt(data.creatorId) : undefined,
             });
+            if (created.courseId) {
+                const course = await prisma_1.default.course.findUnique({
+                    where: { id: created.courseId },
+                    select: { title: true },
+                });
+                if (course) {
+                    await notificationService.notifyCourseUpdated({
+                        courseId: created.courseId,
+                        courseTitle: course.title,
+                        updaterName: data.creatorName || "Instructor",
+                        addedOrUpdatedTitle: created.title,
+                        contentType: "Live Interactive Session",
+                    });
+                }
+            }
         }
         catch (err) {
             console.error("Failed to trigger calendar event creation notification:", err);
         }
         return (0, serializer_1.serialize)(created);
+    }
+    async markAttendance(id, attendanceRecords, actorName) {
+        const jsonStr = JSON.stringify(attendanceRecords);
+        const updated = await prisma_1.default.event.update({
+            where: { id },
+            data: {
+                attendanceData: jsonStr,
+            },
+        });
+        await prisma_1.default.auditLog.create({
+            data: {
+                actorName: actorName || "System Admin",
+                action: "Session Attendance Marked",
+                detail: `Marked attendance for session '${updated.title}' (${attendanceRecords.length} records)`,
+                type: "course",
+            },
+        });
+        return (0, serializer_1.serialize)(updated);
     }
     async updateEvent(id, data, actorName) {
         const updated = await prisma_1.default.event.update({
@@ -159,6 +167,7 @@ class EventService {
                 ...(data.eventTime !== undefined ? { eventTime: data.eventTime || null } : {}),
                 ...(data.url !== undefined ? { url: data.url || null } : {}),
                 ...(data.eventType ? { eventType: data.eventType } : {}),
+                ...(data.certificateTemplateId !== undefined ? { certificateTemplateId: data.certificateTemplateId } : {}),
             },
         });
         await prisma_1.default.auditLog.create({
@@ -214,6 +223,17 @@ class EventService {
             console.error("Failed to trigger calendar event deletion notification:", err);
         }
         return (0, serializer_1.serialize)(deleted);
+    }
+    async getEventById(id) {
+        const event = await prisma_1.default.event.findUnique({
+            where: { id },
+            include: {
+                department: {
+                    select: { id: true, departmentName: true, departmentCode: true },
+                },
+            },
+        });
+        return event ? (0, serializer_1.serialize)(event) : null;
     }
 }
 exports.EventService = EventService;

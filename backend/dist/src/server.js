@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const app_1 = __importDefault(require("./app"));
 const env_1 = __importDefault(require("./config/env"));
 const eventScheduler_service_1 = require("./services/eventScheduler.service");
+const dbCleanup_service_1 = require("./services/dbCleanup.service");
 app_1.default.listen(env_1.default.PORT, () => {
     console.log(`
 =====================================
@@ -16,4 +17,5 @@ app_1.default.listen(env_1.default.PORT, () => {
 =====================================
 `);
     (0, eventScheduler_service_1.startEventReminderScheduler)();
+    void (0, dbCleanup_service_1.autoCleanupDatabaseDuplicates)();
 });

@@ -161,22 +161,47 @@ const notificationService = {
             else if (rawRole === "TEACHER") {
                 roleLabel = "Teacher";
             }
-            // 1. Gather all Learner IDs: enrolled users + department employees
+            // 1. Gather Learner IDs: active/in-progress learners ONLY (Exclude learners who already completed 100% / received certificate)
             const recipientLearnerIds = new Set();
+            // Fetch IDs of learners who ALREADY completed this course
+            const completedLearnerIds = new Set((await prisma.enrollment.findMany({
+                where: {
+                    courseId: data.courseId,
+                    OR: [
+                        { status: "COMPLETED" },
+                        { completedAt: { not: null } },
+                        { progress: { gte: 100 } },
+                    ],
+                },
+                select: { userId: true },
+            })).map((e) => e.userId.toString()));
+            // Add only in-progress / non-completed enrolled users
             const enrollments = await prisma.enrollment.findMany({
-                where: { courseId: data.courseId },
+                where: {
+                    courseId: data.courseId,
+                    status: { not: "COMPLETED" },
+                    completedAt: null,
+                    progress: { lt: 100 },
+                },
                 select: { userId: true },
             });
-            enrollments.forEach((e) => recipientLearnerIds.add(e.userId));
-            const deptWhere = {};
-            if (course?.departmentId) {
-                deptWhere.departmentId = course.departmentId;
-            }
-            const deptEmployees = await prisma.employee.findMany({
-                where: deptWhere,
-                select: { id: true },
+            enrollments.forEach((e) => {
+                if (!completedLearnerIds.has(e.userId.toString())) {
+                    recipientLearnerIds.add(e.userId);
+                }
             });
-            deptEmployees.forEach((emp) => recipientLearnerIds.add(emp.id));
+            // If course is assigned to a specific department (e.g. DPU Core), add employees in that department ONLY
+            if (course?.departmentId) {
+                const deptEmployees = await prisma.employee.findMany({
+                    where: { departmentId: course.departmentId },
+                    select: { id: true },
+                });
+                deptEmployees.forEach((emp) => {
+                    if (!completedLearnerIds.has(emp.id.toString())) {
+                        recipientLearnerIds.add(emp.id);
+                    }
+                });
+            }
             const typeLabel = data.contentType ? ` (${data.contentType})` : "";
             const notifications = Array.from(recipientLearnerIds).map((learnerId) => ({
                 userId: learnerId,
@@ -610,8 +635,8 @@ const notificationService = {
     async notifyCalendarEvent(data) {
         try {
             let recipientIds = [];
-            if (data.eventType === "course" && data.courseId) {
-                // Only enrolled learners & assigned teachers
+            if (data.courseId) {
+                // Only enrolled learners & assigned teachers for this course
                 const enrollments = await prisma.enrollment.findMany({
                     where: { courseId: data.courseId },
                     select: { userId: true },
@@ -624,8 +649,20 @@ const notificationService = {
                     ...enrollments.map((e) => e.userId),
                     ...teachers.map((t) => t.teacherId),
                 ];
+                // If the course belongs to a specific department, add department members
+                const course = await prisma.course.findUnique({
+                    where: { id: data.courseId },
+                    select: { departmentId: true },
+                });
+                if (course?.departmentId) {
+                    const deptEmps = await prisma.employee.findMany({
+                        where: { departmentId: course.departmentId },
+                        select: { id: true },
+                    });
+                    deptEmps.forEach((emp) => recipientIds.push(emp.id));
+                }
             }
-            else if (data.eventType === "department" && data.departmentId) {
+            else if (data.departmentId) {
                 const employees = await prisma.employee.findMany({
                     where: { departmentId: data.departmentId },
                     select: { id: true },
@@ -633,7 +670,7 @@ const notificationService = {
                 recipientIds = employees.map((e) => e.id);
             }
             else {
-                // Site / Everyone
+                // Global / Site-wide Events
                 const employees = await prisma.employee.findMany({ select: { id: true } });
                 recipientIds = employees.map((e) => e.id);
             }

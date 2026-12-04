@@ -87,22 +87,56 @@ export default function AddSessionModal({ isOpen, onClose, onSuccess }: AddSessi
     setLoading(true);
     try {
       const monthIdx = MONTHS.indexOf(month);
-      const eventDateObj = new Date(Number(year), monthIdx, Number(day), Number(fromHour), Number(fromMinute));
-      const eventDateStr = eventDateObj.toISOString();
+      const startDt = new Date(Number(year), monthIdx, Number(day), Number(fromHour), Number(fromMinute));
+      
+      if (startDt.getTime() < Date.now()) {
+        toast.error("Cannot schedule a session in the past. Please select a current or future date and time.");
+        setLoading(false);
+        return;
+      }
+
       const eventTimeStr = `${fromHour}:${fromMinute} - ${toHour}:${toMinute}`;
 
-      // Build payload matching backend requirements
-      await createSession({
-        title: description.substring(0, 150),
-        description: description,
-        eventDate: eventDateStr,
-        eventTime: eventTimeStr,
-        url: meetingUrl.trim() || undefined,
-        eventType: type === "All students" ? "site" : "course",
-        createCalendarEvent,
-      });
+      if (repeatEnabled) {
+        const untilMonthIdx = MONTHS.indexOf(untilMonth);
+        const untilDt = new Date(Number(untilYear), untilMonthIdx, Number(untilDay), 23, 59, 59);
+        const targetDays = repeatDays.length > 0 ? repeatDays : [WEEKDAYS[startDt.getDay()]];
+        let curr = new Date(startDt);
 
-      toast.success("Live Session scheduled & event created!");
+        let count = 0;
+        while (curr <= untilDt && count < 50) {
+          const dayName = WEEKDAYS[curr.getDay()];
+          if (targetDays.includes(dayName)) {
+            const eventDateStr = curr.toISOString();
+            await createSession({
+              title: description.substring(0, 150) + (count > 0 ? ` (${count + 1})` : ""),
+              description: description,
+              eventDate: eventDateStr,
+              eventTime: eventTimeStr,
+              url: meetingUrl.trim() || undefined,
+              eventType: type === "All students" ? "site" : "course",
+              createCalendarEvent,
+            });
+            count++;
+          }
+          curr.setDate(curr.getDate() + (repeatEveryWeeks > 1 ? 7 * repeatEveryWeeks : 1));
+        }
+
+        toast.success(`Successfully scheduled ${count} repeat live sessions!`);
+      } else {
+        const eventDateStr = startDt.toISOString();
+        await createSession({
+          title: description.substring(0, 150),
+          description: description,
+          eventDate: eventDateStr,
+          eventTime: eventTimeStr,
+          url: meetingUrl.trim() || undefined,
+          eventType: type === "All students" ? "site" : "course",
+          createCalendarEvent,
+        });
+        toast.success("Live Session scheduled & event created!");
+      }
+
       onSuccess();
       onClose();
     } catch (err: any) {
@@ -115,15 +149,16 @@ export default function AddSessionModal({ isOpen, onClose, onSuccess }: AddSessi
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-0 overflow-hidden">
-        <DialogHeader className="p-6 bg-gradient-to-r from-red-700 via-rose-700 to-amber-700 text-white flex flex-row items-center justify-between">
+      <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-0 overflow-hidden">
+        <DialogHeader className="p-5 bg-gradient-to-r from-red-700 via-rose-700 to-amber-700 text-white shrink-0 flex flex-row items-center justify-between">
           <DialogTitle className="text-xl font-bold flex items-center gap-2 text-white">
             <Video className="h-6 w-6 text-amber-200" />
             <span>Add Live Session</span>
           </DialogTitle>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-6 max-h-[80vh] overflow-y-auto">
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 overflow-hidden min-h-0">
+          <div className="p-6 space-y-6 flex-1 overflow-y-auto min-h-0">
           {/* Add Session Accordion Content (Screenshot 1) */}
           <div className="space-y-5">
             {/* Type */}
@@ -372,9 +407,9 @@ export default function AddSessionModal({ isOpen, onClose, onSuccess }: AddSessi
             )}
           </div>
 
-          {/* Form Actions */}
-          <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
-            <Button type="button" variant="outline" onClick={onClose} className="rounded-xl">
+          {/* Form Actions (Fixed Footer) */}
+          <div className="p-4 bg-slate-50 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-800 shrink-0 flex justify-end gap-3">
+            <Button type="button" variant="outline" onClick={onClose} className="rounded-xl font-semibold">
               Cancel
             </Button>
             <Button

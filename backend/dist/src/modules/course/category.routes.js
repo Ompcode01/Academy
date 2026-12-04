@@ -15,7 +15,7 @@ const router = (0, express_1.Router)();
 router.get("/", auth_middleware_1.authenticate, (0, asyncHandler_1.default)(async (_req, res) => {
     const categories = await prisma_1.default.category.findMany({
         where: { isActive: true },
-        orderBy: { name: "asc" },
+        orderBy: { id: "asc" },
     });
     return (0, response_1.successResponse)(res, (0, prismaSerializer_1.serializeBigInt)(categories), "Categories fetched successfully");
 }));

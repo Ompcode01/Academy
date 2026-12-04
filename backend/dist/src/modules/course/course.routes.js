@@ -19,9 +19,12 @@ const router = (0, express_1.Router)();
 router.post("/upload-scorm", auth_middleware_1.authenticate, (0, role_middleware_1.authorizeRoles)("TEACHER", "ADMIN", "SUPER_ADMIN"), uploadScorm.single("file"), course_controller_1.uploadScormPackage);
 // Document File Upload Route (PDF, PPT, DOC)
 router.post("/upload-document", auth_middleware_1.authenticate, (0, role_middleware_1.authorizeRoles)("TEACHER", "ADMIN", "SUPER_ADMIN"), upload.single("file"), course_controller_1.uploadDocumentFile);
+const ai_controller_1 = require("./ai.controller");
 // Pre-enrollment Verification Routes (usable during wizard creation)
 router.post("/verify-user", auth_middleware_1.authenticate, (0, role_middleware_1.authorizeRoles)("TEACHER", "ADMIN", "SUPER_ADMIN"), course_controller_1.verifyUser);
 router.post("/verify-bulk-file", auth_middleware_1.authenticate, (0, role_middleware_1.authorizeRoles)("TEACHER", "ADMIN", "SUPER_ADMIN"), upload.single("file"), course_controller_1.verifyBulkFile);
+// AI Course Assistant Chatbot Route
+router.post("/:id/chat", auth_middleware_1.authenticate, ai_controller_1.handleCourseChat);
 // Progress & Learner Execution
 router.get("/my-enrollments", auth_middleware_1.authenticate, progress_controller_1.getMyEnrollments);
 router.get("/admin/learner-matrix", auth_middleware_1.authenticate, progress_controller_1.getAdminLearnerProgressMatrix);
@@ -29,12 +32,15 @@ router.get("/teacher/submissions", auth_middleware_1.authenticate, (0, role_midd
 router.post("/admin/grade-submission/:submissionId", auth_middleware_1.authenticate, (0, role_middleware_1.authorizeRoles)("TEACHER", "ADMIN", "SUPER_ADMIN"), progress_controller_1.gradeAssessmentSubmission);
 router.get("/:id/my-progress", auth_middleware_1.authenticate, progress_controller_1.getLearnerProgress);
 router.post("/:id/progress", auth_middleware_1.authenticate, progress_controller_1.updateLessonProgress);
+router.post("/:id/progress/heartbeat", auth_middleware_1.authenticate, progress_controller_1.recordHeartbeat);
+router.post("/:id/sections/:sectionId/complete", auth_middleware_1.authenticate, progress_controller_1.markSectionComplete);
 router.post("/:id/quiz/submit", auth_middleware_1.authenticate, progress_controller_1.recordQuizSubmission);
 router.post("/:id/assignment/submit", auth_middleware_1.authenticate, progress_controller_1.recordAssignmentSubmission);
 // Enrolment Routes
 router.post("/:id/enroll", auth_middleware_1.authenticate, course_controller_1.selfEnrollCourse);
 router.post("/:id/admin-enroll", auth_middleware_1.authenticate, (0, role_middleware_1.authorizeRoles)("TEACHER", "ADMIN", "SUPER_ADMIN"), course_controller_1.adminEnrollUser);
 router.post("/:id/bulk-enroll", auth_middleware_1.authenticate, (0, role_middleware_1.authorizeRoles)("TEACHER", "ADMIN", "SUPER_ADMIN"), upload.single("file"), course_controller_1.bulkEnrollUsers);
+router.get("/:id/learners", auth_middleware_1.authenticate, (0, role_middleware_1.authorizeRoles)("TEACHER", "ADMIN", "SUPER_ADMIN"), course_controller_1.getCourseLearnersProgress);
 // Course CRUD — all routes require authentication
 // GET is accessible to all authenticated users (scoping happens in the service layer)
 router.get("/", auth_middleware_1.authenticate, course_controller_1.getCourses);

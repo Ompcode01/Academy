@@ -36,7 +36,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.deleteEmployee = exports.updateEmployee = exports.getEmployeeById = exports.getEmployees = exports.createEmployee = void 0;
+exports.restoreEmployee = exports.deleteEmployee = exports.updateEmployee = exports.getEmployeeById = exports.getEmployees = exports.createEmployee = void 0;
 const employeeService = __importStar(require("../services/employee.service"));
 const prisma_1 = __importDefault(require("../config/prisma"));
 const serialize = (obj) => JSON.parse(JSON.stringify(obj, (_, value) => typeof value === "bigint" ? value.toString() : value));
@@ -128,7 +128,16 @@ const deleteEmployee = async (req, res) => {
             include: { role: true },
         });
         const targetRoleCodes = targetRoles.map((r) => r.role.roleCode);
-        const targetIsAdmin = targetRoleCodes.includes("ADMIN") || targetRoleCodes.includes("SUPER_ADMIN");
+        const targetIsSuperAdmin = targetRoleCodes.includes("SUPER_ADMIN");
+        // Super Admin protection: Super Admin accounts cannot be deleted by anyone
+        if (targetIsSuperAdmin) {
+            res.status(403).json({
+                success: false,
+                message: "The SuperAdmin account cannot be deleted.",
+            });
+            return;
+        }
+        const targetIsAdmin = targetRoleCodes.includes("ADMIN");
         // Only SUPER_ADMIN can delete admin-level employees
         if (targetIsAdmin && callerRole !== "SUPER_ADMIN") {
             res.status(403).json({
@@ -137,17 +146,73 @@ const deleteEmployee = async (req, res) => {
             });
             return;
         }
+        const targetEmployee = await prisma_1.default.employee.findUnique({ where: { id: targetId } });
         await employeeService.deleteEmployee(targetId);
+        // Audit Log for Soft Delete
+        const actorName = req.user
+            ? `${req.user.username} (${req.user.role || 'USER'})`
+            : "System Admin";
+        const targetName = targetEmployee ? `${targetEmployee.firstName} ${targetEmployee.lastName}` : `Employee #${targetId}`;
+        await prisma_1.default.auditLog.create({
+            data: {
+                actorName,
+                action: "User Soft Deleted",
+                detail: `Soft-deleted user '${targetName}' (${targetEmployee?.employeeCode || targetId})`,
+                type: "user",
+                ipAddress: req.ip || "Internal",
+            },
+        });
         res.json({
             success: true,
-            message: "Employee deleted successfully",
+            message: "Employee deleted successfully (Soft Deleted)",
         });
     }
-    catch {
+    catch (error) {
+        console.error("Error in deleteEmployee:", error);
         res.status(500).json({
             success: false,
-            message: "Something went wrong",
+            message: error?.message || "Something went wrong",
         });
     }
 };
 exports.deleteEmployee = deleteEmployee;
+const restoreEmployee = async (req, res) => {
+    try {
+        const callerRole = req.user?.role;
+        const targetId = BigInt(String(req.params.id));
+        if (callerRole !== "SUPER_ADMIN" && callerRole !== "ADMIN") {
+            res.status(403).json({
+                success: false,
+                message: "Forbidden: Only Admins can restore deleted users.",
+            });
+            return;
+        }
+        const targetEmployee = await prisma_1.default.employee.findUnique({ where: { id: targetId } });
+        await employeeService.restoreEmployee(targetId);
+        // Audit Log for Restore
+        const actorName = req.user
+            ? `${req.user.username} (${req.user.role || 'USER'})`
+            : "System Admin";
+        const targetName = targetEmployee ? `${targetEmployee.firstName} ${targetEmployee.lastName}` : `Employee #${targetId}`;
+        await prisma_1.default.auditLog.create({
+            data: {
+                actorName,
+                action: "User Restored",
+                detail: `Restored soft-deleted user '${targetName}' (${targetEmployee?.employeeCode || targetId})`,
+                type: "user",
+                ipAddress: req.ip || "Internal",
+            },
+        });
+        res.json({
+            success: true,
+            message: "Employee restored successfully",
+        });
+    }
+    catch (error) {
+        res.status(500).json({
+            success: false,
+            message: error?.message || "Something went wrong",
+        });
+    }
+};
+exports.restoreEmployee = restoreEmployee;

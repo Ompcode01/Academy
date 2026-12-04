@@ -7,8 +7,21 @@ exports.getDashboardStats = void 0;
 const prisma_1 = __importDefault(require("../config/prisma"));
 const getDashboardStats = async (userContext) => {
     const { role, employeeId, departmentId } = userContext;
-    const empId = BigInt(employeeId);
-    const deptId = BigInt(departmentId);
+    const toBigIntSafe = (val) => {
+        if (!val)
+            return null;
+        try {
+            const str = String(val).trim();
+            if (!str || isNaN(Number(str)))
+                return null;
+            return BigInt(str);
+        }
+        catch {
+            return null;
+        }
+    };
+    const empId = toBigIntSafe(employeeId);
+    const deptId = toBigIntSafe(departmentId);
     const superAdminOrAdminCreator = {
         creator: {
             assignedRoles: {
@@ -28,24 +41,23 @@ const getDashboardStats = async (userContext) => {
             break;
         case "ADMIN":
             courseWhere.OR = [
-                { departmentId: deptId },
+                ...(deptId !== null ? [{ departmentId: deptId }] : []),
                 { departmentId: null },
-                { creatorId: empId },
-                superAdminOrAdminCreator,
             ];
             break;
         case "TEACHER":
             courseWhere.OR = [
-                { creatorId: empId },
-                { departmentId: deptId },
+                ...(empId !== null ? [{ creatorId: empId }, { teachers: { some: { teacherId: empId } } }] : []),
+                ...(deptId !== null ? [{ departmentId: deptId }] : []),
                 { departmentId: null },
+                { departmentId: BigInt(5) },
                 superAdminOrAdminCreator,
             ];
             break;
         case "LEARNER":
             courseWhere.status = "PUBLISHED";
             courseWhere.OR = [
-                { departmentId: deptId },
+                ...(deptId !== null ? [{ departmentId: deptId }] : []),
                 { departmentId: null },
                 superAdminOrAdminCreator,
             ];
@@ -58,7 +70,7 @@ const getDashboardStats = async (userContext) => {
     }
     // Build enrollment filter based on role
     let enrollmentWhere = { course: { isActive: true } };
-    if (role === "LEARNER") {
+    if (role === "LEARNER" && empId !== null) {
         enrollmentWhere.userId = empId;
     }
     else if (role === "TEACHER" || role === "ADMIN") {
@@ -76,7 +88,7 @@ const getDashboardStats = async (userContext) => {
         role === "SUPER_ADMIN"
             ? prisma_1.default.employee.count({ where: { employmentStatus: "ACTIVE" } })
             : role === "ADMIN"
-                ? prisma_1.default.employee.count({ where: { departmentId: deptId, employmentStatus: "ACTIVE" } })
+                ? prisma_1.default.employee.count({ where: { ...(deptId !== null ? { departmentId: deptId } : {}), employmentStatus: "ACTIVE" } })
                 : prisma_1.default.employee.count({ where: { employmentStatus: "ACTIVE" } }),
         prisma_1.default.department.count({ where: { isActive: true } }),
         prisma_1.default.enrollment.count({ where: enrollmentWhere }),
@@ -85,6 +97,29 @@ const getDashboardStats = async (userContext) => {
     const completionRate = enrollmentsCount > 0
         ? Math.round((completedEnrollments / enrollmentsCount) * 100 * 10) / 10
         : 0;
+    // Calculate total issued certificates from issuedCertificate table
+    const totalCertificatesIssued = await prisma_1.default.issuedCertificate.count();
+    // For Teacher / Admin assignment evaluation metrics
+    const teacherCourseIds = (await prisma_1.default.course.findMany({
+        where: courseWhere,
+        select: { id: true },
+    })).map((c) => c.id);
+    const [pendingAssignmentsCount, approvedAssignmentsCount,] = await Promise.all([
+        prisma_1.default.assessmentSubmission.count({
+            where: {
+                submissionType: { in: ["ASSIGNMENT", "FEEDBACK"] },
+                courseId: { in: teacherCourseIds },
+                status: { in: ["SUBMITTED", "PENDING"] },
+            },
+        }),
+        prisma_1.default.assessmentSubmission.count({
+            where: {
+                submissionType: { in: ["ASSIGNMENT", "FEEDBACK"] },
+                courseId: { in: teacherCourseIds },
+                status: { in: ["GRADED", "EVALUATED", "APPROVED", "PASSED"] },
+            },
+        }),
+    ]);
     return {
         coursesCount,
         publishedCoursesCount,
@@ -94,6 +129,9 @@ const getDashboardStats = async (userContext) => {
         activeEnrollments: enrollmentsCount,
         completedEnrollments,
         completionRate,
+        totalCertificatesIssued,
+        pendingAssignmentsCount,
+        approvedAssignmentsCount,
     };
 };
 exports.getDashboardStats = getDashboardStats;

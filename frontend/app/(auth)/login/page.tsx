@@ -15,7 +15,7 @@ export default function LoginPage() {
 
       {/* Top Left: Harbinger Group Logo */}
       <div className="absolute top-4 left-6 lg:top-6 lg:left-8 flex items-center z-20">
-        <HarbingerGroupLogo height={34} className="hover:scale-105 transition-transform" />
+        <HarbingerGroupLogo height={34} textColor="text-white" showText={true} className="hover:scale-105 transition-transform" />
       </div>
 
       {/* Top Center: Saksham Logo */}
@@ -50,7 +50,7 @@ export default function LoginPage() {
 
           {/* Mobile Header */}
           <div className="absolute top-6 left-6 flex items-center lg:hidden">
-            <HarbingerGroupLogo height={28} />
+            <HarbingerGroupLogo height={28} textColor="text-white" showText={true} />
           </div>
 
           <div className="w-full max-w-md space-y-6 flex flex-col items-center justify-center">

@@ -22,6 +22,7 @@ import notificationRoutes from "./routes/notification.routes";
 import reportingRoutes from "./routes/reporting.routes";
 import guestGrantRoutes from "./routes/guestGrant.routes";
 import searchRoutes from "./routes/search.routes";
+import skillforgeRoutes from "./modules/integrations/skillforge/skillforge.routes";
 
 import path from "path";
 import fs from "fs";
@@ -163,6 +164,7 @@ app.use("/api/notifications", notificationRoutes);
 app.use("/api/reports", reportingRoutes);
 app.use("/api/guest-grants", guestGrantRoutes);
 app.use("/api/search", searchRoutes);
+app.use("/api/integrations/skillforge", skillforgeRoutes);
 
 app.use(errorHandler);
 

@@ -13,7 +13,8 @@ class CertificateService {
         if (!template) {
             // Return default template
             return {
-                templateName: "Harbinger Classic Gold",
+                templateId: "classic",
+                templateName: "Classic Ornamental Border",
                 logoUrl: null,
                 headerTitle: "CERTIFICATE",
                 headerSubtitle: "OF ACHIEVEMENT",
@@ -29,17 +30,33 @@ class CertificateService {
                 passingThreshold: 70,
             };
         }
-        return (0, prismaSerializer_1.serializeBigInt)(template);
+        const serialized = (0, prismaSerializer_1.serializeBigInt)(template);
+        const templateId = template.enableCertificate === false || template.templateName === "none"
+            ? "none"
+            : (template.templateName === "modern" ||
+                template.templateName === "Modern Wave & Ribbon" ||
+                template.borderStyle === "MODERN"
+                ? "modern"
+                : "classic");
+        return {
+            ...serialized,
+            templateId,
+        };
     }
     async upsertTemplateForCourse(courseId, data) {
         const existing = await prisma_1.default.certificateTemplate.findUnique({
             where: { courseId },
         });
+        const isEnabled = data.enableCertificate !== false && data.templateId !== "none";
+        const templateId = !isEnabled || data.templateId === "none" ? "none" : (data.templateId || (data.templateName === "modern" ? "modern" : "classic"));
+        const templateName = templateId === "none" ? "none" : (templateId === "modern" ? "modern" : "classic");
+        const borderStyle = templateId === "none" ? "NONE" : (templateId === "modern" ? "MODERN" : "CLASSIC");
         if (existing) {
             const updated = await prisma_1.default.certificateTemplate.update({
                 where: { courseId },
                 data: {
-                    templateName: data.templateName ?? existing.templateName,
+                    templateName: templateName,
+                    borderStyle: borderStyle,
                     logoUrl: data.logoUrl !== undefined ? data.logoUrl : existing.logoUrl,
                     headerTitle: data.headerTitle ?? existing.headerTitle,
                     headerSubtitle: data.headerSubtitle ?? existing.headerSubtitle,
@@ -49,19 +66,19 @@ class CertificateService {
                     signatoryTitle: data.signatoryTitle ?? existing.signatoryTitle,
                     signatureUrl: data.signatureUrl !== undefined ? data.signatureUrl : existing.signatureUrl,
                     customDate: data.customDate !== undefined ? data.customDate : existing.customDate,
-                    borderStyle: data.borderStyle ?? existing.borderStyle,
                     primaryColor: data.primaryColor ?? existing.primaryColor,
                     enableCertificate: data.enableCertificate ?? existing.enableCertificate,
                     passingThreshold: data.passingThreshold ?? existing.passingThreshold,
                 },
             });
-            return (0, prismaSerializer_1.serializeBigInt)(updated);
+            return { ...(0, prismaSerializer_1.serializeBigInt)(updated), templateId };
         }
         else {
             const created = await prisma_1.default.certificateTemplate.create({
                 data: {
                     courseId,
-                    templateName: data.templateName || "Harbinger Classic Gold",
+                    templateName: templateName,
+                    borderStyle: borderStyle,
                     logoUrl: data.logoUrl || null,
                     headerTitle: data.headerTitle || "CERTIFICATE",
                     headerSubtitle: data.headerSubtitle || "OF ACHIEVEMENT",
@@ -71,13 +88,12 @@ class CertificateService {
                     signatoryTitle: data.signatoryTitle || "Authorized Director",
                     signatureUrl: data.signatureUrl || null,
                     customDate: data.customDate || null,
-                    borderStyle: data.borderStyle || "GOLD_DOUBLE_ORNATE",
                     primaryColor: data.primaryColor || "#d97706",
                     enableCertificate: data.enableCertificate ?? true,
                     passingThreshold: data.passingThreshold ?? 70,
                 },
             });
-            return (0, prismaSerializer_1.serializeBigInt)(created);
+            return { ...(0, prismaSerializer_1.serializeBigInt)(created), templateId };
         }
     }
     async issueCertificate(userId, courseId, recipientName, courseTitle) {
@@ -159,6 +175,7 @@ class CertificateService {
             const crs = courseMap.get(cert.courseId.toString());
             return {
                 ...cert,
+                departmentName: emp?.department?.departmentName || "General",
                 user: emp || {
                     id: cert.userId,
                     firstName: cert.recipientName.split(" ")[0] || "Learner",
@@ -180,7 +197,23 @@ class CertificateService {
         const certificates = await prisma_1.default.issuedCertificate.findMany({
             orderBy: { issuedAt: "desc" },
         });
-        return (0, prismaSerializer_1.serializeBigInt)(certificates);
+        const userIds = Array.from(new Set(certificates.map((c) => c.userId)));
+        const users = await prisma_1.default.employee.findMany({
+            where: { id: { in: userIds } },
+            select: {
+                id: true,
+                department: { select: { departmentName: true } },
+            },
+        });
+        const userDeptMap = new Map();
+        users.forEach((u) => {
+            userDeptMap.set(String(u.id), u.department?.departmentName || "General");
+        });
+        const certsWithDept = certificates.map((c) => ({
+            ...c,
+            departmentName: userDeptMap.get(String(c.userId)) || "General",
+        }));
+        return (0, prismaSerializer_1.serializeBigInt)(certsWithDept);
     }
     async verifyCertificate(code) {
         const certificate = await prisma_1.default.issuedCertificate.findUnique({
@@ -188,7 +221,14 @@ class CertificateService {
         });
         if (!certificate)
             return null;
-        return (0, prismaSerializer_1.serializeBigInt)(certificate);
+        const user = await prisma_1.default.employee.findUnique({
+            where: { id: certificate.userId },
+            select: { department: { select: { departmentName: true } } },
+        });
+        return (0, prismaSerializer_1.serializeBigInt)({
+            ...certificate,
+            departmentName: user?.department?.departmentName || "General",
+        });
     }
 }
 exports.default = new CertificateService();

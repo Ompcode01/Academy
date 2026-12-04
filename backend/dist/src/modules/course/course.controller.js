@@ -3,9 +3,10 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.uploadDocumentFile = exports.uploadScormPackage = exports.verifyBulkFile = exports.verifyUser = exports.bulkEnrollUsers = exports.adminEnrollUser = exports.selfEnrollCourse = exports.createContent = exports.deleteSection = exports.updateSection = exports.createSection = exports.deleteCourse = exports.updateCourse = exports.createCourse = exports.getCourseById = exports.getCourses = void 0;
+exports.getCourseLearnersProgress = exports.uploadDocumentFile = exports.uploadScormPackage = exports.verifyBulkFile = exports.verifyUser = exports.bulkEnrollUsers = exports.adminEnrollUser = exports.selfEnrollCourse = exports.createContent = exports.deleteSection = exports.updateSection = exports.createSection = exports.deleteCourse = exports.updateCourse = exports.createCourse = exports.getCourseById = exports.getCourses = void 0;
 const asyncHandler_1 = __importDefault(require("../../utils/asyncHandler"));
 const response_1 = require("../../utils/response");
+const AppError_1 = __importDefault(require("../../utils/AppError"));
 const course_service_1 = __importDefault(require("./course.service"));
 const prismaSerializer_1 = require("../../utils/prismaSerializer");
 const prisma_1 = __importDefault(require("../../config/prisma"));
@@ -14,19 +15,34 @@ const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const adm_zip_1 = __importDefault(require("adm-zip"));
 const { convert: convertPptxToPdf } = require("pptx-to-pdf");
+const toBigIntSafe = (val) => {
+    if (val === null || val === undefined || val === "" || val === "ALL" || val === "global" || val === "undefined" || val === "null") {
+        return undefined;
+    }
+    try {
+        const str = String(val).trim();
+        if (str === "" || str === "ALL" || str === "global" || str === "undefined" || str === "null" || isNaN(Number(str))) {
+            return undefined;
+        }
+        return BigInt(str);
+    }
+    catch {
+        return undefined;
+    }
+};
 // GET /api/courses
 exports.getCourses = (0, asyncHandler_1.default)(async (req, res) => {
     const { search, categoryId, isPublished, status, departmentId, page, limit } = req.query;
     const userContext = {
         role: req.user?.role || "GUEST",
-        employeeId: req.user?.employeeId ? BigInt(req.user.employeeId) : undefined,
-        departmentId: req.user?.departmentId ? BigInt(req.user.departmentId) : undefined,
+        employeeId: toBigIntSafe(req.user?.employeeId),
+        departmentId: toBigIntSafe(req.user?.departmentId),
     };
     const filters = {
         search: search,
-        categoryId: categoryId ? Number(categoryId) : undefined,
+        categoryId: categoryId && categoryId !== "ALL" ? Number(categoryId) : undefined,
         status: status,
-        departmentId: departmentId ? BigInt(departmentId) : undefined,
+        departmentId: toBigIntSafe(departmentId),
         page: page ? Number(page) : 1,
         limit: limit ? Number(limit) : 10,
     };
@@ -36,11 +52,14 @@ exports.getCourses = (0, asyncHandler_1.default)(async (req, res) => {
 // GET /api/courses/:id
 exports.getCourseById = (0, asyncHandler_1.default)(async (req, res) => {
     try {
-        const id = BigInt(req.params.id);
+        const id = toBigIntSafe(req.params.id);
+        if (id === undefined) {
+            return (0, response_1.errorResponse)(res, "Invalid course ID", "BAD_REQUEST", 400);
+        }
         const userContext = {
             role: req.user?.role || "GUEST",
-            employeeId: req.user?.employeeId ? BigInt(req.user.employeeId) : undefined,
-            departmentId: req.user?.departmentId ? BigInt(req.user.departmentId) : undefined,
+            employeeId: toBigIntSafe(req.user?.employeeId),
+            departmentId: toBigIntSafe(req.user?.departmentId),
         };
         const course = await course_service_1.default.getCourseById(id, userContext);
         return (0, response_1.successResponse)(res, (0, prismaSerializer_1.serializeBigInt)(course), "Course fetched successfully");
@@ -64,31 +83,47 @@ exports.createCourse = (0, asyncHandler_1.default)(async (req, res) => {
     const userEmployeeId = BigInt(req.user?.employeeId);
     const userDepartmentId = req.user?.departmentId ? BigInt(req.user.departmentId) : null;
     let departmentId = null;
-    // Rule: ADMIN department must be fixed to their assigned department
-    if (userRole === "ADMIN") {
-        departmentId = userDepartmentId;
-    }
-    else if (userRole === "SUPER_ADMIN") {
-        // SUPER_ADMIN can pick a specific department OR select "ALL" / global (null)
-        if (req.body.departmentId !== undefined &&
-            req.body.departmentId !== null &&
-            req.body.departmentId !== "global" &&
-            req.body.departmentId !== "ALL" &&
-            req.body.departmentId !== "") {
-            departmentId = BigInt(req.body.departmentId);
-        }
-        else {
-            departmentId = null;
-        }
+    // Check if creator explicitly selected Across BUs ("5", "global", "ALL", null, "")
+    const isAcrossBUs = req.body.departmentId === undefined ||
+        req.body.departmentId === null ||
+        req.body.departmentId === "5" ||
+        req.body.departmentId === 5 ||
+        req.body.departmentId === "global" ||
+        req.body.departmentId === "ALL" ||
+        req.body.departmentId === "" ||
+        req.body.departmentId === "null";
+    if (isAcrossBUs) {
+        departmentId = null;
     }
     else {
-        departmentId = userDepartmentId;
+        departmentId = BigInt(req.body.departmentId);
+    }
+    const isDraft = String(req.body.status || "").toUpperCase() === "DRAFT";
+    // A draft is, by definition, unfinished: the creator may have cancelled or
+    // navigated away before picking a category or even typing a title. Fill in
+    // placeholders so the work can still be persisted and resumed later, rather
+    // than throwing it away for failing validation it was never meant to pass.
+    let categoryId;
+    if (req.body.categoryId) {
+        categoryId = BigInt(req.body.categoryId);
+    }
+    else if (isDraft) {
+        const fallbackCategory = await course_service_1.default.getFallbackCategoryId();
+        if (!fallbackCategory) {
+            return (0, response_1.errorResponse)(res, "Cannot save draft: no course category exists yet.", "VALIDATION_ERROR", 400);
+        }
+        categoryId = fallbackCategory;
+    }
+    else {
+        return (0, response_1.errorResponse)(res, "categoryId is required", "VALIDATION_ERROR", 400);
     }
     const data = {
         ...req.body,
-        categoryId: BigInt(req.body.categoryId),
+        title: req.body.title || (isDraft ? "Untitled Course" : req.body.title),
+        categoryId,
         creatorId: userEmployeeId,
         departmentId,
+        draftStep: isDraft && req.body.draftStep ? Number(req.body.draftStep) : null,
         enrollmentType: req.body.enrollmentType || "SELF",
         enrolledUserIds: req.body.enrolledUserIds || [],
         teacherIds: req.body.teacherIds || [],
@@ -99,14 +134,17 @@ exports.createCourse = (0, asyncHandler_1.default)(async (req, res) => {
     await prisma_1.default.auditLog.create({
         data: {
             actorName,
-            action: "Course Published",
-            detail: `Published '${course?.title || "Course"}'`,
+            action: isDraft ? "Course Draft Saved" : "Course Published",
+            detail: isDraft
+                ? `Saved draft '${course?.title || "Course"}' at step ${data.draftStep ?? 1}`
+                : `Published '${course?.title || "Course"}'`,
             type: "course",
             ipAddress: req.ip || "Internal",
         },
     });
-    // Notify department employees about the new course
-    if (course) {
+    // Notify department employees about the new course. Drafts are invisible to
+    // learners, so announcing one would advertise a course nobody can open.
+    if (course && !isDraft) {
         notification_service_1.default.notifyCourseCreated({
             id: course.id,
             title: course.title,
@@ -131,52 +169,84 @@ exports.createCourse = (0, asyncHandler_1.default)(async (req, res) => {
             }
         }
     }
-    return (0, response_1.successResponse)(res, (0, prismaSerializer_1.serializeBigInt)(course), "Course created successfully", 201);
+    return (0, response_1.successResponse)(res, (0, prismaSerializer_1.serializeBigInt)(course), isDraft ? "Draft saved successfully" : "Course created successfully", 201);
 });
 // PUT /api/courses/:id
 exports.updateCourse = (0, asyncHandler_1.default)(async (req, res) => {
     const id = BigInt(req.params.id);
     const data = { ...req.body };
-    if (data.categoryId)
+    if (data.categoryId !== undefined && data.categoryId !== null && data.categoryId !== "") {
         data.categoryId = BigInt(data.categoryId);
-    if (data.departmentId)
-        data.departmentId = BigInt(data.departmentId);
+    }
+    else if (data.categoryId === null || data.categoryId === "") {
+        delete data.categoryId;
+    }
+    if (data.departmentId !== undefined) {
+        if (data.departmentId === null ||
+            data.departmentId === "5" ||
+            data.departmentId === 5 ||
+            data.departmentId === "global" ||
+            data.departmentId === "ALL" ||
+            data.departmentId === "" ||
+            data.departmentId === "null") {
+            data.departmentId = null;
+        }
+        else {
+            data.departmentId = BigInt(data.departmentId);
+        }
+    }
     const userContext = {
         role: req.user?.role || "GUEST",
         employeeId: req.user?.employeeId ? BigInt(req.user.employeeId) : undefined,
         username: req.user?.username || "System User",
     };
+    const isDraft = String(data.status || "").toUpperCase() === "DRAFT";
+    // Once a course leaves draft state the resume marker is meaningless, so it is
+    // cleared rather than left pointing at a step that no longer applies.
+    data.draftStep = isDraft && data.draftStep ? Number(data.draftStep) : null;
     const course = await course_service_1.default.updateCourse(id, data, userContext);
     // Audit Log
     const actorName = req.user ? `${req.user.username} (${req.user.role || 'USER'})` : "System User";
     await prisma_1.default.auditLog.create({
         data: {
             actorName,
-            action: "Course Updated",
-            detail: `Updated course '${course?.title || "Course"}'`,
+            action: isDraft ? "Course Draft Saved" : "Course Updated",
+            detail: isDraft
+                ? `Saved draft '${course?.title || "Course"}' at step ${data.draftStep ?? 1}`
+                : `Updated course '${course?.title || "Course"}'`,
             type: "course",
             ipAddress: req.ip || "Internal",
         },
     });
-    return (0, response_1.successResponse)(res, (0, prismaSerializer_1.serializeBigInt)(course), "Course updated successfully");
+    return (0, response_1.successResponse)(res, (0, prismaSerializer_1.serializeBigInt)(course), isDraft ? "Draft saved successfully" : "Course updated successfully");
 });
 // DELETE /api/courses/:id
 exports.deleteCourse = (0, asyncHandler_1.default)(async (req, res) => {
     const id = BigInt(req.params.id);
-    const existingCourse = await course_service_1.default.getCourseById(id);
-    await course_service_1.default.deleteCourse(id);
+    const forcePermanent = req.query.permanent === "true";
+    const existingCourse = await prisma_1.default.course.findUnique({
+        where: { id },
+        select: { id: true, title: true, isActive: true, status: true },
+    });
+    if (!existingCourse) {
+        throw new AppError_1.default("Course not found or already deleted", 404);
+    }
+    const result = await course_service_1.default.deleteCourse(id, forcePermanent);
     // Audit Log
     const actorName = req.user ? `${req.user.username} (${req.user.role || 'USER'})` : "System User";
+    const actionText = result.permanentlyDeleted ? "Course Permanently Deleted" : "Course Archived";
     await prisma_1.default.auditLog.create({
         data: {
             actorName,
-            action: "Course Deleted",
-            detail: `Deleted course '${existingCourse?.title || id}'`,
+            action: actionText,
+            detail: `${actionText} '${existingCourse.title || id}'`,
             type: "course",
             ipAddress: req.ip || "Internal",
         },
-    });
-    return (0, response_1.successResponse)(res, null, "Course deleted successfully");
+    }).catch(() => { });
+    return (0, response_1.successResponse)(res, result, result.permanentlyDeleted
+        ? "Course permanently deleted from database"
+        : "Course archived successfully");
 });
 // POST /api/courses/:id/sections
 exports.createSection = (0, asyncHandler_1.default)(async (req, res) => {
@@ -450,13 +520,38 @@ exports.uploadDocumentFile = (0, asyncHandler_1.default)(async (req, res) => {
             console.error("PPTX slide extraction error:", err);
         }
     }
+    let pdfPageCount;
+    if (originalName.toLowerCase().endsWith(".pdf")) {
+        try {
+            const rawContent = req.file.buffer.toString("binary");
+            const pageMatches = rawContent.match(/\/Type\s*\/Page\b/g);
+            pdfPageCount = pageMatches && pageMatches.length > 0 ? pageMatches.length : 1;
+        }
+        catch (pdfCntErr) {
+            console.error("PDF page count extraction error:", pdfCntErr);
+            pdfPageCount = 1;
+        }
+    }
+    const detectedSlideCount = extractedSlides.length > 0 ? extractedSlides.length : undefined;
     return (0, response_1.successResponse)(res, {
         fileUrl: relativeUrl,
         fileName: originalName,
         fileSize: `${sizeMb} MB`,
         convertedPdfUrl,
+        pageCount: pdfPageCount,
+        slideCount: detectedSlideCount,
         extractedZipFiles: extractedZipFiles.length > 0 ? extractedZipFiles : undefined,
         extractedSlides: extractedSlides.length > 0 ? extractedSlides : undefined,
         slidesConfigJson: extractedSlides.length > 0 ? JSON.stringify(extractedSlides) : undefined,
     }, "Document file uploaded and processed successfully");
+});
+// GET /api/courses/:id/learners
+exports.getCourseLearnersProgress = (0, asyncHandler_1.default)(async (req, res) => {
+    const id = BigInt(req.params.id);
+    const userContext = {
+        role: req.user?.role || "GUEST",
+        employeeId: req.user?.employeeId ? BigInt(req.user.employeeId) : undefined,
+    };
+    const learnersProgress = await course_service_1.default.getCourseLearnersProgress(id, userContext);
+    return (0, response_1.successResponse)(res, learnersProgress, "Course learners progress retrieved successfully");
 });

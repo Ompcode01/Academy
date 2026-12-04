@@ -1,0 +1,9 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const express_1 = require("express");
+const auth_middleware_1 = require("../middleware/auth.middleware");
+const search_controller_1 = require("../controllers/search.controller");
+const router = (0, express_1.Router)();
+// GET /api/search?q=...&category=...
+router.get("/", auth_middleware_1.authenticate, search_controller_1.globalSearch);
+exports.default = router;

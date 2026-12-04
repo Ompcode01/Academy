@@ -26,11 +26,29 @@ const audit_routes_1 = __importDefault(require("./routes/audit.routes"));
 const notification_routes_1 = __importDefault(require("./routes/notification.routes"));
 const reporting_routes_1 = __importDefault(require("./routes/reporting.routes"));
 const guestGrant_routes_1 = __importDefault(require("./routes/guestGrant.routes"));
+const search_routes_1 = __importDefault(require("./routes/search.routes"));
+const skillforge_routes_1 = __importDefault(require("./modules/integrations/skillforge/skillforge.routes"));
 const path_1 = __importDefault(require("path"));
 const fs_1 = __importDefault(require("fs"));
 const app = (0, express_1.default)();
+// Global BigInt JSON serializer fallback to prevent 500 errors during JSON.stringify
+BigInt.prototype.toJSON = function () {
+    const num = Number(this);
+    return Number.isSafeInteger(num) ? num : this.toString();
+};
 app.use((0, cors_1.default)());
 app.use(express_1.default.json());
+// Log any 500 response automatically for rapid diagnostic visibility
+app.use((req, res, next) => {
+    const originalJson = res.json;
+    res.json = function (body) {
+        if (res.statusCode >= 500) {
+            console.error(`🚨 [500 SERVER ERROR] ${req.method} ${req.originalUrl}:`, body);
+        }
+        return originalJson.call(this, body);
+    };
+    next();
+});
 app.use(express_1.default.urlencoded({
     extended: true,
 }));
@@ -66,7 +84,9 @@ app.use("/storage", (req, res, next) => {
             return null;
         try {
             const entries = fs_1.default.readdirSync(dir, { withFileTypes: true });
-            const normTarget = targetName.toLowerCase().replace(/[^a-z0-9]/g, "");
+            const cleanTargetName = targetName.replace(/[\s_]*\(\d+\)|_\d+/g, "").trim();
+            const targetExt = path_1.default.extname(cleanTargetName).toLowerCase();
+            const targetBase = path_1.default.basename(cleanTargetName, targetExt).toLowerCase().replace(/[^a-z0-9]/g, "");
             for (const entry of entries) {
                 const fullPath = path_1.default.join(dir, entry.name);
                 if (entry.isDirectory()) {
@@ -75,12 +95,17 @@ app.use("/storage", (req, res, next) => {
                         return found;
                 }
                 else if (entry.isFile()) {
-                    const normEntry = entry.name.toLowerCase().replace(/[^a-z0-9]/g, "");
-                    if (entry.name === targetName ||
-                        normEntry === normTarget ||
-                        normEntry.includes(normTarget) ||
-                        (normTarget.length > 3 && normTarget.includes(normEntry))) {
-                        return fullPath;
+                    const entryExt = path_1.default.extname(entry.name).toLowerCase();
+                    const entryBase = path_1.default.basename(entry.name, entryExt).toLowerCase().replace(/[^a-z0-9]/g, "");
+                    const extMatches = !targetExt || targetExt === entryExt;
+                    if (extMatches) {
+                        if (entry.name === targetName ||
+                            entry.name === cleanTargetName ||
+                            entryBase === targetBase ||
+                            (targetBase.length > 2 && entryBase.includes(targetBase)) ||
+                            (entryBase.length > 2 && targetBase.includes(entryBase))) {
+                            return fullPath;
+                        }
                     }
                 }
             }
@@ -125,5 +150,7 @@ app.use("/api/admin/audit-logs", audit_routes_1.default);
 app.use("/api/notifications", notification_routes_1.default);
 app.use("/api/reports", reporting_routes_1.default);
 app.use("/api/guest-grants", guestGrant_routes_1.default);
+app.use("/api/search", search_routes_1.default);
+app.use("/api/integrations/skillforge", skillforge_routes_1.default);
 app.use(error_middleware_1.default);
 exports.default = app;

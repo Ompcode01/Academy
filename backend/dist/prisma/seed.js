@@ -9,30 +9,25 @@ const prisma = new client_1.PrismaClient();
 async function main() {
     const passwordHash = await bcrypt_1.default.hash("Admin@123", 10);
     // Departments
-    const eng = await prisma.department.upsert({
-        where: { departmentCode: "ENG" },
+    const tsc = await prisma.department.upsert({
+        where: { departmentCode: "TSC" },
         update: {},
-        create: { departmentCode: "ENG", departmentName: "Engineering" },
+        create: { departmentCode: "TSC", departmentName: "Tech Services- Core" },
     });
-    const hr = await prisma.department.upsert({
-        where: { departmentCode: "HR" },
+    const tsd = await prisma.department.upsert({
+        where: { departmentCode: "TSD" },
         update: {},
-        create: { departmentCode: "HR", departmentName: "Human Resources" },
+        create: { departmentCode: "TSD", departmentName: "Tech Services - DPU" },
     });
-    const mgt = await prisma.department.upsert({
-        where: { departmentCode: "MGT" },
+    const cs = await prisma.department.upsert({
+        where: { departmentCode: "CS" },
         update: {},
-        create: { departmentCode: "MGT", departmentName: "Management" },
+        create: { departmentCode: "CS", departmentName: "Content Services" },
     });
-    const sales = await prisma.department.upsert({
-        where: { departmentCode: "SALES" },
-        update: {},
-        create: { departmentCode: "SALES", departmentName: "Sales" },
-    });
-    const mkt = await prisma.department.upsert({
-        where: { departmentCode: "MKT" },
-        update: {},
-        create: { departmentCode: "MKT", departmentName: "Marketing" },
+    const be = await prisma.department.upsert({
+        where: { departmentCode: "BE" },
+        update: { departmentName: "Business Enablers" },
+        create: { departmentCode: "BE", departmentName: "Business Enablers" },
     });
     // Roles
     const roles = [
@@ -64,7 +59,7 @@ async function main() {
             lastName: "Davhare",
             officialEmail: "priyanka@company.com",
             designation: "Super Administrator",
-            departmentId: eng.id,
+            departmentId: tsc.id,
             joiningDate: new Date(),
             employmentStatus: client_1.EmploymentStatus.ACTIVE,
         },
@@ -93,7 +88,7 @@ async function main() {
             lastName: "Pandey",
             officialEmail: "omprakash@company.com",
             designation: "Department Admin",
-            departmentId: mgt.id,
+            departmentId: cs.id,
             joiningDate: new Date(),
             employmentStatus: client_1.EmploymentStatus.ACTIVE,
         },
@@ -122,7 +117,7 @@ async function main() {
             lastName: "Patil",
             officialEmail: "sneha@company.com",
             designation: "Senior Instructor",
-            departmentId: eng.id,
+            departmentId: tsc.id,
             joiningDate: new Date(),
             employmentStatus: client_1.EmploymentStatus.ACTIVE,
         },
@@ -151,7 +146,7 @@ async function main() {
             lastName: "Visitor",
             officialEmail: "guest@company.com",
             designation: "Auditor",
-            departmentId: hr.id,
+            departmentId: tsd.id,
             joiningDate: new Date(),
             employmentStatus: client_1.EmploymentStatus.ACTIVE,
         },
@@ -178,7 +173,7 @@ async function main() {
         await prisma.guestAccessGrant.create({
             data: {
                 userId: guestEmp.id,
-                departmentId: eng.id,
+                departmentId: tsc.id,
                 scope: "DEPARTMENT",
                 grantedById: superadminEmp.id,
                 isActive: true,
@@ -192,13 +187,19 @@ async function main() {
             },
         });
     }
+    // Mapping old department variables to the new ones
+    const eng = tsc;
+    const hr = tsd;
+    const mgt = cs;
+    const sales = be;
+    const mkt = be;
     // 5 Dedicated Learners for testing across different departments
     const dummyLearners = [
-        { code: "EMP101", username: "learner1", first: "Aarav", last: "Verma", dept: eng, email: "learner1@company.com" },
-        { code: "EMP102", username: "learner2", first: "Diya", last: "Kulkarni", dept: hr, email: "learner2@company.com" },
-        { code: "EMP103", username: "learner3", first: "Rohan", last: "Mehta", dept: mgt, email: "learner3@company.com" },
-        { code: "EMP104", username: "learner4", first: "Ananya", last: "Singh", dept: sales, email: "learner4@company.com" },
-        { code: "EMP105", username: "learner5", first: "Vikram", last: "Nair", dept: mkt, email: "learner5@company.com" },
+        { code: "EMP101", username: "learner1", first: "Aarav", last: "Verma", dept: tsc, email: "learner1@company.com" },
+        { code: "EMP102", username: "learner2", first: "Diya", last: "Kulkarni", dept: tsd, email: "learner2@company.com" },
+        { code: "EMP103", username: "learner3", first: "Rohan", last: "Mehta", dept: cs, email: "learner3@company.com" },
+        { code: "EMP104", username: "learner4", first: "Ananya", last: "Singh", dept: be, email: "learner4@company.com" },
+        { code: "EMP105", username: "learner5", first: "Vikram", last: "Nair", dept: tsc, email: "learner5@company.com" },
     ];
     const createdLearners = [];
     for (const l of dummyLearners) {
@@ -235,9 +236,9 @@ async function main() {
     // Categories
     const categoryData = [
         { name: "Technical", description: "Technical and engineering courses" },
-        { name: "Management", description: "Leadership and management training" },
-        { name: "Soft Skills", description: "Communication and interpersonal skills" },
-        { name: "HR", description: "Human resources and compliance" },
+        { name: "Soft Skill", description: "Communication and interpersonal skills" },
+        { name: "Process/Compliances", description: "Process and compliance training" },
+        { name: "Leadership (Futurefit, MCC, Basecamp)", description: "Leadership training programs" },
     ];
     const categories = {};
     for (const cat of categoryData) {
@@ -258,7 +259,7 @@ async function main() {
                 shortDescription: "Master microservice architecture, API design, RBAC security, and dynamic workflows.",
                 description: "An intensive enterprise course covering modern web architecture, distributed systems, role-based access control, security best practices, and hands-on assessments.",
                 categoryId: categories["Technical"].id,
-                departmentId: eng.id,
+                departmentId: tsc.id,
                 creatorId: superadminEmp.id,
                 level: "Intermediate",
                 language: "English",
@@ -408,6 +409,60 @@ async function main() {
             progress: 0,
         },
     });
-    console.log("Database seeded successfully with 5 dummy learners and sample dynamic course!");
+    // 6. Create Agentic AI Course
+    let agenticCourse = await prisma.course.findFirst({
+        where: { title: "Agentic AI" },
+    });
+    if (!agenticCourse) {
+        agenticCourse = await prisma.course.create({
+            data: {
+                title: "Agentic AI",
+                shortDescription: "Master Autonomous AI Agents, LLM Orchestration, Multi-Agent Workflows, and Tool Integrations.",
+                description: "Comprehensive enterprise course covering LLM agentic design patterns, function calling, prompt engineering, multi-agent collaboration, stateful reasoning loops, and real-world deployment.",
+                categoryId: categories["Technical"].id,
+                departmentId: tsc.id,
+                creatorId: superadminEmp.id,
+                level: "Beginner",
+                language: "English",
+                duration: 40,
+                status: client_1.CourseStatus.PUBLISHED,
+                enrollmentType: "SELF",
+            },
+        });
+    }
+    // Assign Teacher Sneha to Agentic AI
+    await prisma.courseTeacher.upsert({
+        where: {
+            courseId_teacherId: {
+                courseId: agenticCourse.id,
+                teacherId: teacherEmp.id,
+            },
+        },
+        update: {},
+        create: {
+            courseId: agenticCourse.id,
+            teacherId: teacherEmp.id,
+        },
+    });
+    // Agentic AI sections are created dynamically by course author via UI.
+    // Enroll learners in Agentic AI
+    for (const learner of createdLearners) {
+        await prisma.enrollment.upsert({
+            where: {
+                userId_courseId: {
+                    userId: learner.id,
+                    courseId: agenticCourse.id,
+                },
+            },
+            update: {},
+            create: {
+                userId: learner.id,
+                courseId: agenticCourse.id,
+                status: "IN_PROGRESS",
+                progress: 0,
+            },
+        });
+    }
+    console.log("Database seeded successfully with Agentic AI course and learner enrollments!");
 }
 main().finally(() => prisma.$disconnect());

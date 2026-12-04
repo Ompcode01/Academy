@@ -7,14 +7,16 @@ exports.getAuditLogs = void 0;
 const audit_service_1 = __importDefault(require("./audit.service"));
 const getAuditLogs = async (req, res) => {
     try {
-        const { username, departmentName, type, search, page, limit, dateFrom, dateTo } = req.query;
+        const { username, departmentName, type, search, page, limit, dateFrom, dateTo, startDate, endDate } = req.query;
+        const effectiveDateFrom = (dateFrom || startDate);
+        const effectiveDateTo = (dateTo || endDate);
         const result = await audit_service_1.default.getAuditLogs({
             username: username,
             departmentName: departmentName,
             type: type,
             search: search,
-            dateFrom: dateFrom,
-            dateTo: dateTo,
+            dateFrom: effectiveDateFrom,
+            dateTo: effectiveDateTo,
             page: page ? Number(page) : 1,
             limit: limit ? Number(limit) : 20,
         });

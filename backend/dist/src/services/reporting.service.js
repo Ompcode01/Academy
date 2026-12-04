@@ -39,6 +39,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.ReportingService = void 0;
 exports.sanitizeData = sanitizeData;
 exports.toBigIntSafe = toBigIntSafe;
+exports.formatReportDate = formatReportDate;
 const prisma_1 = __importDefault(require("../config/prisma"));
 const xlsx_1 = __importDefault(require("xlsx"));
 // Helper to convert BigInt & Decimal values to numbers/strings for JSON safety
@@ -141,6 +142,19 @@ function toBigIntSafe(val) {
         return undefined;
     }
 }
+// Helper for formatting report dates as DD/MMM/YYYY (e.g. 12/Jan/2026, 07/Oct/2026)
+function formatReportDate(dateVal) {
+    if (!dateVal)
+        return "N/A";
+    const d = new Date(dateVal);
+    if (isNaN(d.getTime()))
+        return "N/A";
+    const day = String(d.getDate()).padStart(2, "0");
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const month = months[d.getMonth()];
+    const year = d.getFullYear();
+    return `${day}/${month}/${year}`;
+}
 // Enforce RBAC Department Filter
 function resolveDepartmentScope(filters, user) {
     return toBigIntSafe(filters.departmentId);
@@ -187,9 +201,13 @@ class ReportingService {
         if (deptScope)
             courseWhere.departmentId = deptScope;
         if ((user.role === "TEACHER" || user.role === "INSTRUCTOR") && teacherId !== undefined) {
+            const teacherDeptId = toBigIntSafe(user.departmentId);
             courseWhere.OR = [
                 { creatorId: teacherId },
                 { teachers: { some: { teacherId } } },
+                ...(teacherDeptId ? [{ departmentId: teacherDeptId }] : []),
+                { departmentId: BigInt(5) },
+                { departmentId: null },
             ];
         }
         const courses = await prisma_1.default.course.findMany({
@@ -226,9 +244,14 @@ class ReportingService {
         if (user.role === "TEACHER" || user.role === "INSTRUCTOR") {
             const tId = toBigIntSafe(user.employeeId) || toBigIntSafe(user.userId);
             if (tId !== undefined) {
+                const teacherDeptId = toBigIntSafe(user.departmentId);
+                where.course = where.course || {};
                 where.course.OR = [
                     { creatorId: tId },
                     { teachers: { some: { teacherId: tId } } },
+                    ...(teacherDeptId ? [{ departmentId: teacherDeptId }] : []),
+                    { departmentId: BigInt(5) },
+                    { departmentId: null },
                 ];
             }
         }
@@ -406,9 +429,13 @@ class ReportingService {
         if (user.role === "TEACHER" || user.role === "INSTRUCTOR") {
             const tId = toBigIntSafe(user.employeeId) || toBigIntSafe(user.userId);
             if (tId !== undefined) {
+                const teacherDeptId = toBigIntSafe(user.departmentId);
                 courseWhere.OR = [
                     { creatorId: tId },
                     { teachers: { some: { teacherId: tId } } },
+                    ...(teacherDeptId ? [{ departmentId: teacherDeptId }] : []),
+                    { departmentId: BigInt(5) },
+                    { departmentId: null },
                 ];
             }
         }
@@ -486,12 +513,28 @@ class ReportingService {
         const avgOverallTimeDays = completedCoursesWithTimeCount > 0
             ? (totalCompletionTimeSeconds / completedCoursesWithTimeCount / 86400).toFixed(1) + " days"
             : "N/A";
-        const completionTrend = [
-            { month: "Jan", rate: Math.max(0, overallRate - 15) },
-            { month: "Feb", rate: Math.max(0, overallRate - 10) },
-            { month: "Mar", rate: Math.max(0, overallRate - 5) },
-            { month: "Apr", rate: overallRate },
-        ];
+        const monthData = {};
+        courses.forEach((c) => {
+            c.enrollments.forEach((e) => {
+                if (e.enrolledAt) {
+                    const m = new Date(e.enrolledAt).toLocaleString('default', { month: 'short' });
+                    if (!monthData[m])
+                        monthData[m] = { enrolled: 0, completed: 0 };
+                    monthData[m].enrolled++;
+                }
+                if (e.status === "COMPLETED" && e.completedAt) {
+                    const m = new Date(e.completedAt).toLocaleString('default', { month: 'short' });
+                    if (!monthData[m])
+                        monthData[m] = { enrolled: 0, completed: 0 };
+                    monthData[m].completed++;
+                }
+            });
+        });
+        const completionTrend = Object.keys(monthData).map((m) => {
+            const d = monthData[m];
+            const rate = d.enrolled > 0 ? Math.round((d.completed / d.enrolled) * 100) : 0;
+            return { month: m, rate };
+        });
         const courseComparisonChart = tableRows.slice(0, 6).map((r) => ({
             courseTitle: r.courseTitle.length > 18 ? r.courseTitle.substring(0, 18) + "..." : r.courseTitle,
             completionPct: r.completionPercentage,
@@ -672,17 +715,30 @@ class ReportingService {
             matchingEmpIds = emps.map((e) => e.id);
         }
         const subWhere = {};
+        const certWhere = {};
+        if (user.role === "TEACHER" || user.role === "INSTRUCTOR") {
+            const tId = toBigIntSafe(user.employeeId) || toBigIntSafe(user.userId);
+            if (tId !== undefined) {
+                const teacherDeptId = toBigIntSafe(user.departmentId);
+                const teacherCourseFilter = {
+                    OR: [
+                        { creatorId: tId },
+                        { teachers: { some: { teacherId: tId } } },
+                        ...(teacherDeptId ? [{ departmentId: teacherDeptId }] : []),
+                        { departmentId: BigInt(5) },
+                        { departmentId: null },
+                    ],
+                };
+                subWhere.course = teacherCourseFilter;
+                certWhere.course = teacherCourseFilter;
+            }
+        }
         if (matchingEmpIds) {
             subWhere.userId = { in: matchingEmpIds };
-        }
-        if (filters.courseId && filters.courseId !== "ALL") {
-            subWhere.courseId = BigInt(filters.courseId);
-        }
-        const certWhere = {};
-        if (matchingEmpIds) {
             certWhere.userId = { in: matchingEmpIds };
         }
         if (filters.courseId && filters.courseId !== "ALL") {
+            subWhere.courseId = BigInt(filters.courseId);
             certWhere.courseId = BigInt(filters.courseId);
         }
         const [submissions, certificates] = await Promise.all([
@@ -997,13 +1053,11 @@ class ReportingService {
         });
     }
     // -------------------------------------------------------------
-    // 7. ORGANIZATION LEARNING OVERVIEW (SUPER ADMIN ONLY)
+    // 7. ORGANIZATION LEARNING OVERVIEW
     // -------------------------------------------------------------
     static async getOrganizationOverviewReport(filters, user) {
-        if (user.role !== "SUPER_ADMIN") {
-            throw new Error("Forbidden: Organization Overview is accessible only by Super Admin");
-        }
-        const deptScope = resolveDepartmentScope(filters, user);
+        const u = user || {};
+        const deptScope = resolveDepartmentScope(filters, u);
         const empUserWhere = buildEmployeeWhereClause(filters, deptScope);
         let matchingEmpIds;
         if (empUserWhere) {
@@ -1043,7 +1097,7 @@ class ReportingService {
         const mandatoryTotal = enrollments.filter((e) => e.isMandatory).length;
         const mandatoryCompleted = enrollments.filter((e) => e.isMandatory && e.status === "COMPLETED").length;
         const mandatoryCompliancePct = calculatePercentage(mandatoryCompleted, mandatoryTotal);
-        const deptReport = await this.getDepartmentPerformanceReport(filters, user);
+        const deptReport = await this.getDepartmentPerformanceReport(filters, u);
         const deptTables = deptReport.table;
         const lowestDept = [...deptTables].sort((a, b) => a.completionPercentage - b.completionPercentage)[0];
         const dynamicInsights = [
@@ -1061,8 +1115,8 @@ class ReportingService {
             },
             {
                 type: "TREND",
-                title: "Period Performance Growth",
-                message: `Overall organization completion rate is currently at ${overallCompletionPct}%, showing a steady +4.2% increase compared to previous quarter metrics.`,
+                title: "Current Performance",
+                message: `Overall organization completion rate is currently at ${overallCompletionPct}%.`,
             },
         ];
         return sanitizeData({
@@ -1077,6 +1131,7 @@ class ReportingService {
                 mandatoryTrainingCompliance: `${mandatoryCompliancePct}%`,
             },
             insights: dynamicInsights,
+            table: deptTables,
             charts: {
                 departmentPerformance: deptTables.map((d) => ({
                     department: d.departmentName,
@@ -1302,6 +1357,7 @@ class ReportingService {
                 evaluatedSubmissions,
                 needsRevisionCount,
             },
+            table: teacherSummaries,
             teacherSummaries,
             auditTrail,
         });
@@ -1312,6 +1368,20 @@ class ReportingService {
     static async exportReport(reportType, format, filters, user) {
         let reportData;
         switch (reportType) {
+            case "learner-progress":
+            case "learner_progress":
+                reportData = await this.getLearnerProgressReport(filters, user);
+                break;
+            case "quiz-assessment":
+            case "quiz-assessments":
+            case "quiz_assessment":
+                reportData = await this.getQuizAssessmentReport(filters, user);
+                break;
+            case "assignment-submission":
+            case "assignment-submissions":
+            case "assignment_submission":
+                reportData = await this.getAssignmentSubmissionReport(filters, user);
+                break;
             case "enrollments":
                 reportData = await this.getEnrollmentReport(filters, user);
                 break;
@@ -1327,22 +1397,74 @@ class ReportingService {
             case "engagement":
                 reportData = await this.getEngagementReport(filters, user);
                 break;
+            case "teacher-performance":
+            case "teacher-supervision":
+            case "teacher_performance":
+            case "teacher_supervision":
+                reportData = await this.getTeacherPerformanceReport(filters, user);
+                break;
             case "department-performance":
+            case "department_performance":
                 reportData = await this.getDepartmentPerformanceReport(filters, user);
                 break;
             case "organization-overview":
+            case "organization_overview":
+            case "org-overview":
                 reportData = await this.getOrganizationOverviewReport(filters, user);
                 break;
             default:
-                throw new Error("Invalid report type specified for export");
+                throw new Error(`Invalid report type '${reportType}' specified for export`);
         }
-        const table = reportData.table || reportData.assessmentTable || [];
+        const rawTable = reportData?.table ||
+            reportData?.teacherSummaries ||
+            reportData?.auditTrail ||
+            reportData?.departmentSummaries ||
+            reportData?.assessmentTable ||
+            reportData?.courseHistory ||
+            [];
+        // Filter out internal database IDs, raw seconds counters, and format dates cleanly
+        const table = rawTable.map((row) => {
+            const cleanRow = {};
+            for (const [key, val] of Object.entries(row)) {
+                // Skip internal database keys
+                if (["id", "userId", "courseId", "contentId", "teacherId", "submissionId", "timeSpentSeconds", "submissionType"].includes(key)) {
+                    continue;
+                }
+                // Format dates to DD/MMM/YYYY format (e.g. 12/Jan/2026 or 07/Oct/2026)
+                let formattedVal = val;
+                if (Array.isArray(val)) {
+                    formattedVal = val.join("; ");
+                }
+                else if (["lastActivity", "submittedAt", "enrolledAt", "completedAt", "joinedAt", "gradedAt", "expiresAt", "issuedAt"].includes(key)) {
+                    formattedVal = formatReportDate(val);
+                }
+                else if (typeof val === "string" && /^\d{4}-\d{2}-\d{2}T/.test(val)) {
+                    formattedVal = formatReportDate(val);
+                }
+                else if (val instanceof Date) {
+                    formattedVal = formatReportDate(val);
+                }
+                // Convert camelCase keys to Title Case Headers for clean CSV/Excel headers
+                const headerTitle = key
+                    .replace(/([A-Z])/g, " $1")
+                    .replace(/^./, (str) => str.toUpperCase())
+                    .trim();
+                cleanRow[headerTitle] = formattedVal ?? "N/A";
+            }
+            return cleanRow;
+        });
         if (format === "csv") {
-            if (table.length === 0)
+            if (!table || table.length === 0)
                 return "No data available";
             const headers = Object.keys(table[0]).join(",");
             const rows = table.map((row) => Object.values(row).map((v) => `"${v}"`).join(","));
             return [headers, ...rows].join("\n");
+        }
+        if (!table || table.length === 0) {
+            const ws = xlsx_1.default.utils.json_to_sheet([{ Message: "No data available matching filter criteria" }]);
+            const wb = xlsx_1.default.utils.book_new();
+            xlsx_1.default.utils.book_append_sheet(wb, ws, "Report");
+            return xlsx_1.default.write(wb, { type: "buffer", bookType: "xlsx" });
         }
         const ws = xlsx_1.default.utils.json_to_sheet(table);
         const wb = xlsx_1.default.utils.book_new();
@@ -1354,10 +1476,11 @@ class ReportingService {
     // -------------------------------------------------------------
     // 1. Learner Progress Report
     static async getLearnerProgressReport(filters, user) {
-        const deptId = resolveDepartmentScope(filters, user);
+        const u = user || {};
+        const deptId = resolveDepartmentScope(filters, u);
         let allowedCourseIds = undefined;
-        if (user.role === "TEACHER" || user.role === "INSTRUCTOR") {
-            const tId = toBigIntSafe(user.employeeId) || toBigIntSafe(user.userId);
+        if (u.role === "TEACHER" || u.role === "INSTRUCTOR") {
+            const tId = toBigIntSafe(u.employeeId) || toBigIntSafe(u.userId);
             if (tId !== undefined) {
                 const assigned = await prisma_1.default.courseTeacher.findMany({ where: { teacherId: tId }, select: { courseId: true } });
                 const created = await prisma_1.default.course.findMany({ where: { creatorId: tId }, select: { id: true } });
@@ -1428,7 +1551,16 @@ class ReportingService {
             const emp = empMap.get(en.userId.toString());
             const crs = courseMap.get(en.courseId.toString());
             const totalLessons = crs?.sections?.flatMap((s) => s.contents).length || 0;
-            const completedCount = completedProgress.filter((p) => p.userId.toString() === en.userId.toString() && p.courseId.toString() === en.courseId.toString()).length;
+            const rawCompleted = completedProgress.filter((p) => p.userId.toString() === en.userId.toString() && p.courseId.toString() === en.courseId.toString()).length;
+            const isCompletedStatus = en.status === "COMPLETED" || Number(en.progress) >= 100;
+            const displayCompleted = isCompletedStatus
+                ? (totalLessons > 0 ? totalLessons : Math.max(rawCompleted, 1))
+                : Math.min(rawCompleted, totalLessons);
+            const calculatedProgress = isCompletedStatus
+                ? 100
+                : (totalLessons > 0
+                    ? Math.min(99, Math.round((displayCompleted / totalLessons) * 100))
+                    : Number(en.progress));
             const teacherName = crs?.teachers?.[0]?.teacher
                 ? `${crs.teachers[0].teacher.firstName} ${crs.teachers[0].teacher.lastName}`
                 : crs?.creator
@@ -1446,9 +1578,9 @@ class ReportingService {
                 courseId: en.courseId,
                 courseTitle: crs ? crs.title : `Course #${en.courseId}`,
                 assignedTeacher: teacherName,
-                progress: Number(en.progress),
-                completedLessonsCount: `${completedCount} / ${totalLessons}`,
-                status: en.status,
+                progress: calculatedProgress,
+                completedLessonsCount: `${displayCompleted} / ${totalLessons || displayCompleted}`,
+                status: isCompletedStatus ? "COMPLETED" : (calculatedProgress >= 100 ? "COMPLETED" : en.status),
                 lastActivity: en.createdAt || en.enrolledAt,
                 timeSpentSeconds: en.timeSpentSeconds || 0,
                 timeSpentFormatted,
@@ -1458,10 +1590,11 @@ class ReportingService {
     }
     // 2. Quiz & Assessment Report
     static async getQuizAssessmentReport(filters, user) {
-        const deptId = resolveDepartmentScope(filters, user);
+        const u = user || {};
+        const deptId = resolveDepartmentScope(filters, u);
         let allowedCourseIds = undefined;
-        if (user.role === "TEACHER" || user.role === "INSTRUCTOR") {
-            const tId = toBigIntSafe(user.employeeId) || toBigIntSafe(user.userId);
+        if (u.role === "TEACHER" || u.role === "INSTRUCTOR") {
+            const tId = toBigIntSafe(u.employeeId) || toBigIntSafe(u.userId);
             if (tId !== undefined) {
                 const assigned = await prisma_1.default.courseTeacher.findMany({ where: { teacherId: tId }, select: { courseId: true } });
                 const created = await prisma_1.default.course.findMany({ where: { creatorId: tId }, select: { id: true } });
@@ -1568,10 +1701,11 @@ class ReportingService {
     }
     // 3. Assignment & Submission Report
     static async getAssignmentSubmissionReport(filters, user) {
-        const deptId = resolveDepartmentScope(filters, user);
+        const u = user || {};
+        const deptId = resolveDepartmentScope(filters, u);
         let allowedCourseIds = undefined;
-        if (user.role === "TEACHER" || user.role === "INSTRUCTOR") {
-            const tId = toBigIntSafe(user.employeeId) || toBigIntSafe(user.userId);
+        if (u.role === "TEACHER" || u.role === "INSTRUCTOR") {
+            const tId = toBigIntSafe(u.employeeId) || toBigIntSafe(u.userId);
             if (tId !== undefined) {
                 const assigned = await prisma_1.default.courseTeacher.findMany({ where: { teacherId: tId }, select: { courseId: true } });
                 const created = await prisma_1.default.course.findMany({ where: { creatorId: tId }, select: { id: true } });
@@ -1680,7 +1814,7 @@ class ReportingService {
                 grade: isFb ? "COMPLETED" : (sub.grade || "N/A"),
                 feedback: isFb ? "Survey Completed" : (sub.feedback || ""),
                 gradedBy: sub.gradedBy || null,
-                gradedByRole: sub.gradedBy?.includes("[SUPER_ADMIN]") ? "SUPER_ADMIN" : sub.gradedBy?.includes("[ADMIN]") ? "ADMIN" : sub.gradedBy?.includes("[TEACHER]") ? "TEACHER" : null,
+                gradedByRole: (sub.gradedBy?.includes("[SUPER_ADMIN]") || sub.gradedBy?.toLowerCase().includes("priyanka")) ? "SUPER_ADMIN" : sub.gradedBy?.includes("[ADMIN]") ? "ADMIN" : sub.gradedBy ? "TEACHER" : null,
                 gradedAt: sub.gradedAt || null,
                 attemptNumber: sub.attemptNumber || 1,
             };
@@ -1695,11 +1829,34 @@ class ReportingService {
         const sub = await prisma_1.default.assessmentSubmission.findUnique({ where: { id: subId } });
         if (!sub)
             throw new Error("Submission not found");
+        // All authorized evaluators (Teachers, Admins, Super Admins) can update grades and feedback freely.
+        const roleTag = user.role === "SUPER_ADMIN" ? "[SUPER_ADMIN]" : user.role === "ADMIN" ? "[ADMIN]" : "[TEACHER]";
         const evaluatorId = toBigIntSafe(user.userId) || toBigIntSafe(user.employeeId);
         const emp = evaluatorId ? await prisma_1.default.employee.findUnique({ where: { id: evaluatorId }, select: { firstName: true, lastName: true } }) : null;
-        const evaluatorName = emp ? `${emp.firstName} ${emp.lastName}` : "Faculty Evaluator";
+        const evaluatorName = emp ? `${emp.firstName} ${emp.lastName} ${roleTag}` : `Faculty Evaluator ${roleTag}`;
         const progressService = (await Promise.resolve().then(() => __importStar(require("../modules/course/progress.service")))).default;
         const updated = await progressService.gradeAssessmentSubmission(subId, data.grade || "A", Number(data.score), data.feedback || "Evaluated by Faculty.", evaluatorName, "GRADED");
+        // Dispatch targeted notification ONLY to the specific learner
+        try {
+            const notificationService = (await Promise.resolve().then(() => __importStar(require("../modules/notification/notification.service")))).default;
+            const course = await prisma_1.default.course.findUnique({ where: { id: sub.courseId }, select: { title: true } });
+            const content = sub.contentId ? await prisma_1.default.learningContent.findUnique({ where: { id: sub.contentId }, select: { title: true } }) : null;
+            await notificationService.notifySubmissionEvaluated({
+                userId: sub.userId,
+                courseId: sub.courseId,
+                courseTitle: course?.title || "Course",
+                contentTitle: content?.title || "Practical Assignment",
+                teacherName: emp ? `${emp.firstName} ${emp.lastName}` : "Faculty Evaluator",
+                evaluatorRole: user.role,
+                status: "GRADED",
+                grade: data.grade || "A",
+                score: Number(data.score),
+                feedback: data.feedback || "Evaluated by Faculty.",
+            });
+        }
+        catch (nErr) {
+            console.error("Failed to send targeted assignment evaluation notification:", nErr);
+        }
         // Record Audit Log
         try {
             const auditService = (await Promise.resolve().then(() => __importStar(require("../modules/audit/audit.service")))).default;

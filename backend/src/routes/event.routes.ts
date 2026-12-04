@@ -11,7 +11,7 @@ router.get("/:id", authenticate, getEventById);
 
 // Allow SUPER_ADMIN and ADMIN ONLY to create, update, delete events & mark attendance
 router.post("/", authenticate, authorizeRoles("SUPER_ADMIN", "ADMIN"), createEvent);
-router.post("/:id/attendance", authenticate, authorizeRoles("SUPER_ADMIN", "ADMIN"), markAttendance);
+router.post("/:id/attendance", authenticate, authorizeRoles("SUPER_ADMIN", "ADMIN", "TEACHER"), markAttendance);
 router.put("/:id", authenticate, authorizeRoles("SUPER_ADMIN", "ADMIN"), updateEvent);
 router.delete("/:id", authenticate, authorizeRoles("SUPER_ADMIN", "ADMIN"), deleteEvent);
 

@@ -11,23 +11,36 @@ const authorizeRoles = (...allowedRoles) => async (req, res, next) => {
             res.status(401).json({ success: false, message: "Unauthorized" });
             return;
         }
+        const allowedUpper = allowedRoles.map((r) => r.toUpperCase());
         // Fast-path: Check role directly from JWT payload
-        const tokenRole = req.user.role;
-        if (tokenRole && allowedRoles.includes(tokenRole)) {
+        const tokenRole = req.user.role ? req.user.role.toUpperCase() : "";
+        if (tokenRole &&
+            (allowedUpper.includes(tokenRole) ||
+                (tokenRole === "INSTRUCTOR" && allowedUpper.includes("TEACHER")))) {
             return next();
         }
         // Fallback: Query database user_roles
         const empIdRaw = req.user.employeeId || req.user.userId || req.user.id;
         if (empIdRaw) {
-            const employeeId = BigInt(empIdRaw);
-            const userRoles = await prisma_1.default.userRole.findMany({
-                where: { employeeId, isActive: true },
-                include: { role: true },
-            });
-            const roleCodes = userRoles.map((r) => r.role.roleCode);
-            const hasRole = allowedRoles.some((role) => roleCodes.includes(role));
-            if (hasRole) {
-                return next();
+            let employeeId = null;
+            try {
+                const str = String(empIdRaw).trim();
+                if (str && !isNaN(Number(str))) {
+                    employeeId = BigInt(str);
+                }
+            }
+            catch (_) { }
+            if (employeeId !== null) {
+                const userRoles = await prisma_1.default.userRole.findMany({
+                    where: { employeeId, isActive: true },
+                    include: { role: true },
+                });
+                const roleCodesUpper = userRoles.map((r) => r.role.roleCode.toUpperCase());
+                const hasRole = allowedUpper.some((allowed) => roleCodesUpper.includes(allowed) ||
+                    (allowed === "TEACHER" && roleCodesUpper.includes("INSTRUCTOR")));
+                if (hasRole) {
+                    return next();
+                }
             }
         }
         res.status(403).json({
